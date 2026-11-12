@@ -1,6 +1,6 @@
 module github.com/robloxapi/rbxfile
 
-go 1.18
+go 1.22
 
 require (
 	github.com/anaminus/parse v0.2.0

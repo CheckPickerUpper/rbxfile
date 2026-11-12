@@ -1,9 +1,11 @@
 package rbxl
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"io"
+	"sync"
 	"unicode"
 
 	"github.com/anaminus/parse"
@@ -22,8 +24,23 @@ const binaryMarker = "!"
 // binaryHeader is the header magic of a binary file.
 const binaryHeader = "\x89\xff\r\n\x1a\n"
 
-// zstdHeader is the header magic of zstd compressed data.
+// zstdHeader is the frame magic that begins a zstd-compressed chunk.
 const zstdHeader = "\x28\xB5\x2F\xFD"
+
+var (
+	zstdDecoderOnce  sync.Once
+	zstdDecoderValue *zstd.Decoder
+	zstdDecoderErr   error
+)
+
+// zstdDecoder returns the decoder shared by every chunk. Only DecodeAll is
+// called on it, which is safe for concurrent use and starts no goroutines.
+func zstdDecoder() (*zstd.Decoder, error) {
+	zstdDecoderOnce.Do(func() {
+		zstdDecoderValue, zstdDecoderErr = zstd.NewReader(nil, zstd.WithDecoderConcurrency(1))
+	})
+	return zstdDecoderValue, zstdDecoderErr
+}
 
 ////////////////////////////////////////////////////////////////
 
@@ -147,8 +164,6 @@ type rawChunk struct {
 	signature uint32
 	compressed
 	payload []byte
-	isLZ4   bool
-	isZSTD  bool
 }
 
 func (c rawChunk) Signature() sig {
@@ -192,30 +207,27 @@ func (c *rawChunk) Decode(fr *parse.BinaryReader) bool {
 			return true
 		}
 
-		// Check for ZSTD header
-		if binary.LittleEndian.Uint32(compressedData[:4]) == binary.LittleEndian.Uint32([]byte(zstdHeader)) {
-			c.isZSTD = true
-			// Decompress using ZSTD
-			reader, err := zstd.NewReader(nil)
+		// The first bytes of the compressed data select the algorithm: the
+		// zstd frame magic means zstd, anything else is a bare lz4 block.
+		if bytes.HasPrefix(compressedData, []byte(zstdHeader)) {
+			decoder, err := zstdDecoder()
 			if err != nil {
 				fr.Add(0, fmt.Errorf("zstd: could not create reader: %w", err))
 				return true
 			}
 
-			defer reader.Close()
-			decompressedData, err := reader.DecodeAll(compressedData, make([]byte, 0, decompressedLength))
-
+			decompressedData, err := decoder.DecodeAll(compressedData, c.payload[:0])
 			if err != nil {
 				fr.Add(0, fmt.Errorf("zstd: %w", err))
 				return true
-			} else if uint32(len(decompressedData)) != decompressedLength {
-				fr.Add(0, fmt.Errorf("zstd: decompressed length mismatch"))
+			}
+			if uint64(len(decompressedData)) != uint64(decompressedLength) {
+				fr.Add(0, fmt.Errorf("zstd: decompressed length %d does not match given length %d", len(decompressedData), decompressedLength))
 				return true
 			}
 
 			c.payload = decompressedData
 		} else {
-			c.isLZ4 = true
 			// Prepare compressed data for reading by lz4, which requires the
 			// uncompressed length before the compressed data.
 			lz4Data := make([]byte, compressedLength+4)
@@ -243,30 +255,22 @@ func (c *rawChunk) WriteTo(fw *parse.BinaryWriter) bool {
 	}
 
 	if c.compressed {
+		// Chunks are always written with lz4, which every version of Roblox
+		// that reads this format accepts.
 		var compressedData []byte
-		var err error
-		if c.isZSTD {
-			encoder, err := zstd.NewWriter(nil)
-			if err != nil {
-				return true
-			}
-			compressedData = encoder.EncodeAll(c.payload, make([]byte, 0, len(c.payload)))
-			err = encoder.Close()
-			if err != nil {
-				return true
-			}
-		} else {
-			compressedData, err = lz4.Encode(compressedData, c.payload)
-			if fw.Add(0, err) {
-				return true
-			}
-
-			// lz4 sanity check
-			if binary.LittleEndian.Uint32(compressedData[:4]) != uint32(len(c.payload)) {
-				panic("lz4 uncompressed length does not match payload length")
-			}
-			compressedData = compressedData[4:]
+		compressedData, err := lz4.Encode(compressedData, c.payload)
+		if fw.Add(0, err) {
+			return true
 		}
+
+		// lz4 sanity check
+		if binary.LittleEndian.Uint32(compressedData[:4]) != uint32(len(c.payload)) {
+			panic("lz4 uncompressed length does not match payload length")
+		}
+
+		// Compressed length; lz4 prepends the length of the uncompressed
+		// payload, so it must be excluded.
+		compressedData = compressedData[4:]
 
 		if fw.Number(uint32(len(compressedData))) {
 			return true
