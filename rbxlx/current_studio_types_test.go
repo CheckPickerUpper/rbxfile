@@ -62,3 +62,54 @@ func TestSecurityCapabilitiesAndContentSourcesSurviveEncodeAndDecode(t *testing.
 		t.Errorf("MaskContent: got %#v, want the decoded EditableImage", value)
 	}
 }
+
+func TestPhysicalPropertiesKeepAcousticAbsorptionThroughEncodeAndDecode(t *testing.T) {
+	want := rbxfile.ValuePhysicalProperties{
+		CustomPhysics:      true,
+		Density:            1,
+		Friction:           2,
+		Elasticity:         3,
+		FrictionWeight:     0.15625,
+		ElasticityWeight:   1.25,
+		AcousticAbsorption: 0.5,
+	}
+	part := rbxfile.NewInstance("Part")
+	part.Properties["CustomPhysicalProperties"] = want
+
+	var buf bytes.Buffer
+	if _, err := (Encoder{}).Encode(&buf, &rbxfile.Root{Instances: []*rbxfile.Instance{part}}); err != nil {
+		t.Fatalf("encode: %s", err)
+	}
+	decoded, _, err := Decoder{}.Decode(&buf)
+	if err != nil {
+		t.Fatalf("decode: %s", err)
+	}
+	if got := decoded.Instances[0].Properties["CustomPhysicalProperties"]; got != want {
+		t.Errorf("got %#v, want %#v", got, want)
+	}
+}
+
+// A file written before AcousticAbsorption existed has no such element.
+func TestPhysicalPropertiesWithoutAcousticAbsorptionDecodeWithAbsorptionOfOne(t *testing.T) {
+	const document = `<roblox version="4"><Item class="Part" referent="RBX0"><Properties>` +
+		`<PhysicalProperties name="CustomPhysicalProperties"><CustomPhysics>true</CustomPhysics>` +
+		`<Density>1</Density><Friction>2</Friction><Elasticity>3</Elasticity>` +
+		`<FrictionWeight>4</FrictionWeight><ElasticityWeight>5</ElasticityWeight>` +
+		`</PhysicalProperties></Properties></Item></roblox>`
+	decoded, _, err := Decoder{}.Decode(strings.NewReader(document))
+	if err != nil {
+		t.Fatalf("decode: %s", err)
+	}
+	want := rbxfile.ValuePhysicalProperties{
+		CustomPhysics:      true,
+		Density:            1,
+		Friction:           2,
+		Elasticity:         3,
+		FrictionWeight:     4,
+		ElasticityWeight:   5,
+		AcousticAbsorption: 1,
+	}
+	if got := decoded.Instances[0].Properties["CustomPhysicalProperties"]; got != want {
+		t.Errorf("got %#v, want %#v", got, want)
+	}
+}

@@ -887,6 +887,11 @@ func (dec *rdecoder) getValue(tag *documentTag, valueType rbxfile.Type) (value r
 		if !v.CustomPhysics {
 			return v, true
 		}
+		// AcousticAbsorption is absent from older files, where it is 1.
+		v.AcousticAbsorption = 1
+		components{
+			"AcousticAbsorption": &v.AcousticAbsorption,
+		}.getFrom(tag)
 		ok = components{
 			"Density":          &v.Density,
 			"Friction":         &v.Friction,
@@ -1619,6 +1624,7 @@ func (enc *rencoder) encodeProperty(value rbxfile.Value) *documentTag {
 					{StartName: "Elasticity", Text: encodeFloat(value.Elasticity)},
 					{StartName: "FrictionWeight", Text: encodeFloat(value.FrictionWeight)},
 					{StartName: "ElasticityWeight", Text: encodeFloat(value.ElasticityWeight)},
+					{StartName: "AcousticAbsorption", Text: encodeFloat(value.AcousticAbsorption)},
 				},
 			}
 		} else {

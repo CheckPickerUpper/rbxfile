@@ -850,6 +850,9 @@ type ValuePhysicalProperties struct {
 	Elasticity       float32
 	FrictionWeight   float32
 	ElasticityWeight float32
+	// AcousticAbsorption is 1 when decoded from a value that does not have
+	// it.
+	AcousticAbsorption float32
 }
 
 func newValuePhysicalProperties() Value {
@@ -866,7 +869,8 @@ func (t ValuePhysicalProperties) String() string {
 			strconv.FormatFloat(float64(t.Friction), 'f', -1, 32), ", ",
 			strconv.FormatFloat(float64(t.Elasticity), 'f', -1, 32), ", ",
 			strconv.FormatFloat(float64(t.FrictionWeight), 'f', -1, 32), ", ",
-			strconv.FormatFloat(float64(t.ElasticityWeight), 'f', -1, 32),
+			strconv.FormatFloat(float64(t.ElasticityWeight), 'f', -1, 32), ", ",
+			strconv.FormatFloat(float64(t.AcousticAbsorption), 'f', -1, 32),
 		)
 	}
 	return "nil"

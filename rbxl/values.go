@@ -61,39 +61,39 @@ const (
 type typeID byte
 
 const (
-	typeInvalid            typeID = 0x0
-	typeString             typeID = 0x1
-	typeBool               typeID = 0x2
-	typeInt                typeID = 0x3
-	typeFloat              typeID = 0x4
-	typeDouble             typeID = 0x5
-	typeUDim               typeID = 0x6
-	typeUDim2              typeID = 0x7
-	typeRay                typeID = 0x8
-	typeFaces              typeID = 0x9
-	typeAxes               typeID = 0xA
-	typeBrickColor         typeID = 0xB
-	typeColor3             typeID = 0xC
-	typeVector2            typeID = 0xD
-	typeVector3            typeID = 0xE
-	typeVector2int16       typeID = 0xF
-	typeCFrame             typeID = 0x10
-	typeCFrameQuat         typeID = 0x11
-	typeToken              typeID = 0x12
-	typeReference          typeID = 0x13
-	typeVector3int16       typeID = 0x14
-	typeNumberSequence     typeID = 0x15
-	typeColorSequence      typeID = 0x16
-	typeNumberRange        typeID = 0x17
-	typeRect               typeID = 0x18
-	typePhysicalProperties typeID = 0x19
-	typeColor3uint8        typeID = 0x1A
-	typeInt64              typeID = 0x1B
-	typeSharedString       typeID = 0x1C
-	typeSignedString       typeID = 0x1D //TODO
-	typeOptional           typeID = 0x1E
-	typeUniqueId           typeID = 0x1F
-	typeFont               typeID = 0x20
+	typeInvalid              typeID = 0x0
+	typeString               typeID = 0x1
+	typeBool                 typeID = 0x2
+	typeInt                  typeID = 0x3
+	typeFloat                typeID = 0x4
+	typeDouble               typeID = 0x5
+	typeUDim                 typeID = 0x6
+	typeUDim2                typeID = 0x7
+	typeRay                  typeID = 0x8
+	typeFaces                typeID = 0x9
+	typeAxes                 typeID = 0xA
+	typeBrickColor           typeID = 0xB
+	typeColor3               typeID = 0xC
+	typeVector2              typeID = 0xD
+	typeVector3              typeID = 0xE
+	typeVector2int16         typeID = 0xF
+	typeCFrame               typeID = 0x10
+	typeCFrameQuat           typeID = 0x11
+	typeToken                typeID = 0x12
+	typeReference            typeID = 0x13
+	typeVector3int16         typeID = 0x14
+	typeNumberSequence       typeID = 0x15
+	typeColorSequence        typeID = 0x16
+	typeNumberRange          typeID = 0x17
+	typeRect                 typeID = 0x18
+	typePhysicalProperties   typeID = 0x19
+	typeColor3uint8          typeID = 0x1A
+	typeInt64                typeID = 0x1B
+	typeSharedString         typeID = 0x1C
+	typeSignedString         typeID = 0x1D //TODO
+	typeOptional             typeID = 0x1E
+	typeUniqueId             typeID = 0x1F
+	typeFont                 typeID = 0x20
 	typeSecurityCapabilities typeID = 0x21
 	typeContentSource        typeID = 0x22
 )
@@ -213,10 +213,13 @@ func (t typeID) CondSize(b byte) int {
 		}
 		return zCFrameQuatShort
 	case typePhysicalProperties:
-		if b == 0 {
+		if b&physicalPropertiesCustom == 0 {
 			return zPhysicalPropertiesShort
 		}
-		return zPhysicalPropertiesFull
+		if b&physicalPropertiesAcoustic == 0 {
+			return zPhysicalPropertiesFull
+		}
+		return zPhysicalPropertiesAcoustic
 	}
 	return zInvalid
 }
@@ -1994,14 +1997,26 @@ const zPhysicalPropertiesCP = zCondLen
 const zPhysicalPropertiesFields = zf32 * 5
 const zPhysicalPropertiesShort = zPhysicalPropertiesCP
 const zPhysicalPropertiesFull = zPhysicalPropertiesCP + zPhysicalPropertiesFields
+const zPhysicalPropertiesAcoustic = zPhysicalPropertiesFull + zf32
+
+// Bits of CustomPhysics in valuePhysicalProperties.
+const (
+	// The value is custom, and is followed by its fields.
+	physicalPropertiesCustom = 1 << 0
+	// The fields of a custom value include AcousticAbsorption.
+	physicalPropertiesAcoustic = 1 << 1
+)
 
 type valuePhysicalProperties struct {
-	CustomPhysics    byte
-	Density          float32
-	Friction         float32
-	Elasticity       float32
-	FrictionWeight   float32
-	ElasticityWeight float32
+	// CustomPhysics is a field of bits that indicates which of the other
+	// fields are present.
+	CustomPhysics      byte
+	Density            float32
+	Friction           float32
+	Elasticity         float32
+	FrictionWeight     float32
+	ElasticityWeight   float32
+	AcousticAbsorption float32
 }
 
 func (valuePhysicalProperties) Type() typeID {
@@ -2018,12 +2033,15 @@ func (v valuePhysicalProperties) ppBytes(b []byte) []byte {
 	b = appendUint32(b, le, math.Float32bits(v.Elasticity))
 	b = appendUint32(b, le, math.Float32bits(v.FrictionWeight))
 	b = appendUint32(b, le, math.Float32bits(v.ElasticityWeight))
+	if v.CustomPhysics&physicalPropertiesAcoustic != 0 {
+		b = appendUint32(b, le, math.Float32bits(v.AcousticAbsorption))
+	}
 	return b
 }
 
 func (v valuePhysicalProperties) Bytes(b []byte) []byte {
 	b = append(b, v.CustomPhysics)
-	if v.CustomPhysics != 0 {
+	if v.CustomPhysics&physicalPropertiesCustom != 0 {
 		b = v.ppBytes(b)
 	}
 	return b
@@ -2035,6 +2053,12 @@ func (v *valuePhysicalProperties) ppFromBytes(b []byte) []byte {
 	v.Elasticity = math.Float32frombits(readUint32(&b, le))
 	v.FrictionWeight = math.Float32frombits(readUint32(&b, le))
 	v.ElasticityWeight = math.Float32frombits(readUint32(&b, le))
+	if v.CustomPhysics&physicalPropertiesAcoustic != 0 {
+		v.AcousticAbsorption = math.Float32frombits(readUint32(&b, le))
+	} else {
+		// The value of a custom PhysicalProperties without the field.
+		v.AcousticAbsorption = 1
+	}
 	return b
 }
 
@@ -2044,7 +2068,7 @@ func (v *valuePhysicalProperties) FromBytes(b []byte) (n int, err error) {
 		return n, err
 	}
 	v.CustomPhysics = cond
-	if cond != 0 {
+	if cond&physicalPropertiesCustom != 0 {
 		b = v.ppFromBytes(b)
 	} else {
 		v.Density = 0
@@ -2052,6 +2076,7 @@ func (v *valuePhysicalProperties) FromBytes(b []byte) (n int, err error) {
 		v.Elasticity = 0
 		v.FrictionWeight = 0
 		v.ElasticityWeight = 0
+		v.AcousticAbsorption = 0
 	}
 	return n, nil
 }
@@ -2062,7 +2087,7 @@ func (v valuePhysicalProperties) Dump(w *bufio.Writer, indent int) {
 	dumpNewline(w, indent+1)
 	w.WriteString("CustomPhysics: ")
 	w.Write(strconv.AppendUint(nil, uint64(v.CustomPhysics), 10))
-	if v.CustomPhysics != 0 {
+	if v.CustomPhysics&physicalPropertiesCustom != 0 {
 		dumpNewline(w, indent+1)
 		w.WriteString("Density: ")
 		w.Write(strconv.AppendFloat(nil, float64(v.Density), 'g', -1, 32))
@@ -2082,6 +2107,10 @@ func (v valuePhysicalProperties) Dump(w *bufio.Writer, indent int) {
 		dumpNewline(w, indent+1)
 		w.WriteString("ElasticityWeight: ")
 		w.Write(strconv.AppendFloat(nil, float64(v.ElasticityWeight), 'g', -1, 32))
+
+		dumpNewline(w, indent+1)
+		w.WriteString("AcousticAbsorption: ")
+		w.Write(strconv.AppendFloat(nil, float64(v.AcousticAbsorption), 'g', -1, 32))
 	}
 
 	dumpNewline(w, indent)

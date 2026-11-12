@@ -383,12 +383,13 @@ func decodeValue(val value) rbxfile.Value {
 
 	case *valuePhysicalProperties:
 		return rbxfile.ValuePhysicalProperties{
-			CustomPhysics:    value.CustomPhysics != 0,
-			Density:          value.Density,
-			Friction:         value.Friction,
-			Elasticity:       value.Elasticity,
-			FrictionWeight:   value.FrictionWeight,
-			ElasticityWeight: value.ElasticityWeight,
+			CustomPhysics:      value.CustomPhysics&physicalPropertiesCustom != 0,
+			Density:            value.Density,
+			Friction:           value.Friction,
+			Elasticity:         value.Elasticity,
+			FrictionWeight:     value.FrictionWeight,
+			ElasticityWeight:   value.ElasticityWeight,
+			AcousticAbsorption: value.AcousticAbsorption,
 		}
 
 	case *valueColor3uint8:
@@ -981,17 +982,22 @@ func encodeValue(val rbxfile.Value) value {
 		}
 
 	case rbxfile.ValuePhysicalProperties:
-		v := valuePhysicalProperties{
-			Density:          value.Density,
-			Friction:         value.Friction,
-			Elasticity:       value.Elasticity,
-			FrictionWeight:   value.FrictionWeight,
-			ElasticityWeight: value.ElasticityWeight,
+		if !value.CustomPhysics {
+			return &valuePhysicalProperties{}
 		}
-		if value.CustomPhysics {
-			v.CustomPhysics = 1
-		} else {
-			v.CustomPhysics = 0
+		v := valuePhysicalProperties{
+			CustomPhysics:      physicalPropertiesCustom,
+			Density:            value.Density,
+			Friction:           value.Friction,
+			Elasticity:         value.Elasticity,
+			FrictionWeight:     value.FrictionWeight,
+			ElasticityWeight:   value.ElasticityWeight,
+			AcousticAbsorption: value.AcousticAbsorption,
+		}
+		// The field is written only when it differs from the value that is
+		// assumed in its absence, so that older readers accept the rest.
+		if value.AcousticAbsorption != 1 {
+			v.CustomPhysics |= physicalPropertiesAcoustic
 		}
 		return &v
 
