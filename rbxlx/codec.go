@@ -220,6 +220,18 @@ func (dec *rdecoder) getProperty(tag *documentTag, instance *rbxfile.Instance) (
 			})
 			return "", nil, false
 		}
+	case rbxfile.ValueContentSource:
+		if value.SourceType == rbxfile.ContentSourceObject && len(tag.Tags) > 0 {
+			if ref := getContent(tag.Tags[0]); !rbxfile.IsEmptyReference(ref) {
+				// The property is set to the content now, and its Object is
+				// filled in once every referent is known.
+				dec.propRefs = append(dec.propRefs, rbxfile.PropRef{
+					Instance:  instance,
+					Property:  name,
+					Reference: ref,
+				})
+			}
+		}
 	case rbxfile.ValueSharedString:
 		dec.stringRefs = append(dec.stringRefs, rbxfile.PropRef{
 			Instance:  instance,
@@ -316,6 +328,11 @@ func (robloxCodec) GetCanonTag(valueType rbxfile.Type, optional bool) (canonTag 
 		canonTag = "UniqueId"
 	case rbxfile.TypeFont:
 		canonTag = "Font"
+	case rbxfile.TypeSecurityCapabilities:
+		canonTag = "SecurityCapabilities"
+	case rbxfile.TypeContentSource:
+		// Shares its tag with TypeContent; the subtag tells them apart.
+		canonTag = "Content"
 	}
 	if optional {
 		canonTag = "Optional" + canonTag
@@ -395,6 +412,8 @@ func (robloxCodec) GetCanonType(valueType string) (canonType rbxfile.Type, optio
 		canonType = rbxfile.TypeUniqueId
 	case "font":
 		canonType = rbxfile.TypeFont
+	case "securitycapabilities":
+		canonType = rbxfile.TypeSecurityCapabilities
 	}
 	return canonType, optional
 }
@@ -532,6 +551,18 @@ func (dec *rdecoder) getValue(tag *documentTag, valueType rbxfile.Type) (value r
 				return rbxfile.ValueContent(nil), true
 			case "url":
 				return rbxfile.ValueContent(getContent(subtag)), true
+			case "uri":
+				// The Content type, as opposed to the ContentId type that
+				// the other subtags belong to.
+				return rbxfile.ValueContentSource{
+					SourceType: rbxfile.ContentSourceURI,
+					URI:        getContent(subtag),
+				}, true
+			case "Ref":
+				// Object is resolved by getProperty.
+				return rbxfile.ValueContentSource{
+					SourceType: rbxfile.ContentSourceObject,
+				}, true
 			default:
 				//DIFF: Throws error `TextXmlParser::parse - Unknown tag ''.`
 				break loop
@@ -942,6 +973,16 @@ func (dec *rdecoder) getValue(tag *documentTag, valueType rbxfile.Type) (value r
 		v.Index = binary.BigEndian.Uint32(b[12:16])
 		return v, true
 
+	case rbxfile.TypeSecurityCapabilities:
+		v, err := strconv.ParseUint(getContent(tag), 10, 64)
+		if err != nil {
+			if dec.codec.DiscardInvalidProperties {
+				return nil, false
+			}
+			return rbxfile.ValueSecurityCapabilities(0), true
+		}
+		return rbxfile.ValueSecurityCapabilities(v), true
+
 	case rbxfile.TypeFont:
 		var v rbxfile.ValueFont
 		var family *documentTag
@@ -959,14 +1000,14 @@ func (dec *rdecoder) getValue(tag *documentTag, valueType rbxfile.Type) (value r
 			if !ok {
 				goto fontFailed
 			}
-			v.Family = vFamily.(rbxfile.ValueContent)
+			v.Family, _ = vFamily.(rbxfile.ValueContent)
 		}
 		if ok := (components{"CachedFaceId": &cachedFaceId}.getFrom(tag)); ok {
 			vCachedFaceId, ok := dec.getValue(cachedFaceId, rbxfile.TypeContent)
 			if !ok {
 				goto fontFailed
 			}
-			v.CachedFaceId = vCachedFaceId.(rbxfile.ValueContent)
+			v.CachedFaceId, _ = vCachedFaceId.(rbxfile.ValueContent)
 		}
 		return v, true
 	fontFailed:
@@ -1667,6 +1708,37 @@ func (enc *rencoder) encodeProperty(value rbxfile.Value) *documentTag {
 			parent.Tags = append(parent.Tags, cachedFaceId)
 		}
 		return parent
+
+	case rbxfile.ValueSecurityCapabilities:
+		return &documentTag{
+			StartName: "SecurityCapabilities",
+			NoIndent:  true,
+			Text:      strconv.FormatUint(uint64(value), 10),
+		}
+
+	case rbxfile.ValueContentSource:
+		subtag := &documentTag{NoIndent: true}
+		switch value.SourceType {
+		case rbxfile.ContentSourceURI:
+			subtag.StartName = "uri"
+			subtag.Text = value.URI
+		case rbxfile.ContentSourceObject:
+			subtag.StartName = "Ref"
+			if value.Object != nil {
+				subtag.Text = enc.refs.Get(value.Object)
+			} else {
+				subtag.Text = "null"
+			}
+		default:
+			// Decodes as an empty ValueContent, because a null subtag is
+			// the same for both types.
+			subtag.StartName = "null"
+		}
+		return &documentTag{
+			StartName: "Content",
+			NoIndent:  true,
+			Tags:      []*documentTag{subtag},
+		}
 	}
 
 	return nil

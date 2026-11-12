@@ -54,6 +54,8 @@ const (
 	TypeOptional
 	TypeUniqueId
 	TypeFont
+	TypeSecurityCapabilities
+	TypeContentSource
 )
 
 // TypeFromString returns a Type from its string representation. TypeInvalid
@@ -68,39 +70,41 @@ func TypeFromString(s string) Type {
 }
 
 var typeStrings = map[Type]string{
-	TypeString:             "String",
-	TypeBinaryString:       "BinaryString",
-	TypeProtectedString:    "ProtectedString",
-	TypeContent:            "Content",
-	TypeBool:               "Bool",
-	TypeInt:                "Int",
-	TypeFloat:              "Float",
-	TypeDouble:             "Double",
-	TypeUDim:               "UDim",
-	TypeUDim2:              "UDim2",
-	TypeRay:                "Ray",
-	TypeFaces:              "Faces",
-	TypeAxes:               "Axes",
-	TypeBrickColor:         "BrickColor",
-	TypeColor3:             "Color3",
-	TypeVector2:            "Vector2",
-	TypeVector3:            "Vector3",
-	TypeCFrame:             "CFrame",
-	TypeToken:              "Token",
-	TypeReference:          "Reference",
-	TypeVector3int16:       "Vector3int16",
-	TypeVector2int16:       "Vector2int16",
-	TypeNumberSequence:     "NumberSequence",
-	TypeColorSequence:      "ColorSequence",
-	TypeNumberRange:        "NumberRange",
-	TypeRect:               "Rect",
-	TypePhysicalProperties: "PhysicalProperties",
-	TypeColor3uint8:        "Color3uint8",
-	TypeInt64:              "Int64",
-	TypeSharedString:       "SharedString",
-	TypeOptional:           "Optional",
-	TypeUniqueId:           "UniqueId",
-	TypeFont:               "Font",
+	TypeString:               "String",
+	TypeBinaryString:         "BinaryString",
+	TypeProtectedString:      "ProtectedString",
+	TypeContent:              "Content",
+	TypeBool:                 "Bool",
+	TypeInt:                  "Int",
+	TypeFloat:                "Float",
+	TypeDouble:               "Double",
+	TypeUDim:                 "UDim",
+	TypeUDim2:                "UDim2",
+	TypeRay:                  "Ray",
+	TypeFaces:                "Faces",
+	TypeAxes:                 "Axes",
+	TypeBrickColor:           "BrickColor",
+	TypeColor3:               "Color3",
+	TypeVector2:              "Vector2",
+	TypeVector3:              "Vector3",
+	TypeCFrame:               "CFrame",
+	TypeToken:                "Token",
+	TypeReference:            "Reference",
+	TypeVector3int16:         "Vector3int16",
+	TypeVector2int16:         "Vector2int16",
+	TypeNumberSequence:       "NumberSequence",
+	TypeColorSequence:        "ColorSequence",
+	TypeNumberRange:          "NumberRange",
+	TypeRect:                 "Rect",
+	TypePhysicalProperties:   "PhysicalProperties",
+	TypeColor3uint8:          "Color3uint8",
+	TypeInt64:                "Int64",
+	TypeSharedString:         "SharedString",
+	TypeOptional:             "Optional",
+	TypeUniqueId:             "UniqueId",
+	TypeFont:                 "Font",
+	TypeSecurityCapabilities: "SecurityCapabilities",
+	TypeContentSource:        "ContentSource",
 }
 
 // Value holds a value of a particular Type.
@@ -129,39 +133,41 @@ func NewValue(typ Type) Value {
 type valueGenerator func() Value
 
 var valueGenerators = map[Type]valueGenerator{
-	TypeString:             newValueString,
-	TypeBinaryString:       newValueBinaryString,
-	TypeProtectedString:    newValueProtectedString,
-	TypeContent:            newValueContent,
-	TypeBool:               newValueBool,
-	TypeInt:                newValueInt,
-	TypeFloat:              newValueFloat,
-	TypeDouble:             newValueDouble,
-	TypeUDim:               newValueUDim,
-	TypeUDim2:              newValueUDim2,
-	TypeRay:                newValueRay,
-	TypeFaces:              newValueFaces,
-	TypeAxes:               newValueAxes,
-	TypeBrickColor:         newValueBrickColor,
-	TypeColor3:             newValueColor3,
-	TypeVector2:            newValueVector2,
-	TypeVector3:            newValueVector3,
-	TypeCFrame:             newValueCFrame,
-	TypeToken:              newValueToken,
-	TypeReference:          newValueReference,
-	TypeVector3int16:       newValueVector3int16,
-	TypeVector2int16:       newValueVector2int16,
-	TypeNumberSequence:     newValueNumberSequence,
-	TypeColorSequence:      newValueColorSequence,
-	TypeNumberRange:        newValueNumberRange,
-	TypeRect:               newValueRect,
-	TypePhysicalProperties: newValuePhysicalProperties,
-	TypeColor3uint8:        newValueColor3uint8,
-	TypeInt64:              newValueInt64,
-	TypeSharedString:       newValueSharedString,
-	TypeOptional:           newValueOptional,
-	TypeUniqueId:           newValueUniqueId,
-	TypeFont:               newValueFont,
+	TypeString:               newValueString,
+	TypeBinaryString:         newValueBinaryString,
+	TypeProtectedString:      newValueProtectedString,
+	TypeContent:              newValueContent,
+	TypeBool:                 newValueBool,
+	TypeInt:                  newValueInt,
+	TypeFloat:                newValueFloat,
+	TypeDouble:               newValueDouble,
+	TypeUDim:                 newValueUDim,
+	TypeUDim2:                newValueUDim2,
+	TypeRay:                  newValueRay,
+	TypeFaces:                newValueFaces,
+	TypeAxes:                 newValueAxes,
+	TypeBrickColor:           newValueBrickColor,
+	TypeColor3:               newValueColor3,
+	TypeVector2:              newValueVector2,
+	TypeVector3:              newValueVector3,
+	TypeCFrame:               newValueCFrame,
+	TypeToken:                newValueToken,
+	TypeReference:            newValueReference,
+	TypeVector3int16:         newValueVector3int16,
+	TypeVector2int16:         newValueVector2int16,
+	TypeNumberSequence:       newValueNumberSequence,
+	TypeColorSequence:        newValueColorSequence,
+	TypeNumberRange:          newValueNumberRange,
+	TypeRect:                 newValueRect,
+	TypePhysicalProperties:   newValuePhysicalProperties,
+	TypeColor3uint8:          newValueColor3uint8,
+	TypeInt64:                newValueInt64,
+	TypeSharedString:         newValueSharedString,
+	TypeOptional:             newValueOptional,
+	TypeUniqueId:             newValueUniqueId,
+	TypeFont:                 newValueFont,
+	TypeSecurityCapabilities: newValueSecurityCapabilities,
+	TypeContentSource:        newValueContentSource,
 }
 
 func joinstr(a ...string) string {
@@ -1185,4 +1191,100 @@ func (t ValueFont) Copy() Value {
 		Style:        t.Style,
 		CachedFaceId: t.Family.Copy().(ValueContent),
 	}
+}
+
+////////////////
+
+// ValueSecurityCapabilities is the set of capabilities granted to the scripts
+// under a sandboxed instance, as a field of bits. It is the type of the
+// Capabilities property.
+type ValueSecurityCapabilities uint64
+
+func newValueSecurityCapabilities() Value {
+	return *new(ValueSecurityCapabilities)
+}
+
+func (ValueSecurityCapabilities) Type() Type {
+	return TypeSecurityCapabilities
+}
+
+func (t ValueSecurityCapabilities) String() string {
+	return strconv.FormatUint(uint64(t), 10)
+}
+
+func (t ValueSecurityCapabilities) Copy() Value {
+	return t
+}
+
+////////////////
+
+// ContentSourceType indicates where a ValueContentSource gets its content
+// from. It corresponds to the ContentSourceType enum.
+type ContentSourceType uint32
+
+const (
+	// ContentSourceNone indicates that there is no content.
+	ContentSourceNone ContentSourceType = 0
+	// ContentSourceURI indicates that the content is located by a URI.
+	ContentSourceURI ContentSourceType = 1
+	// ContentSourceObject indicates that the content is an Object within
+	// the file, such as an EditableImage.
+	ContentSourceObject ContentSourceType = 2
+)
+
+func (t ContentSourceType) String() string {
+	switch t {
+	case ContentSourceNone:
+		return "None"
+	case ContentSourceURI:
+		return "Uri"
+	case ContentSourceObject:
+		return "Object"
+	default:
+		return "<invalid>"
+	}
+}
+
+// ValueContentSource is Roblox's Content type: content that comes from either
+// a URI or an Object. It is the type of properties such as
+// MeshPart.MeshContent and ImageLabel.ImageContent.
+//
+// It is distinct from ValueContent, which is the older type that holds only a
+// URI, and which Roblox now names ContentId.
+type ValueContentSource struct {
+	// SourceType selects which of the other fields is meaningful.
+	SourceType ContentSourceType
+	// URI locates the content when SourceType is ContentSourceURI.
+	URI string
+	// Object is the content when SourceType is ContentSourceObject. It may
+	// be nil.
+	Object *Instance
+}
+
+func newValueContentSource() Value {
+	return *new(ValueContentSource)
+}
+
+func (ValueContentSource) Type() Type {
+	return TypeContentSource
+}
+
+func (t ValueContentSource) String() string {
+	switch t.SourceType {
+	case ContentSourceURI:
+		return t.URI
+	case ContentSourceObject:
+		if t.Object == nil {
+			return "<nil>"
+		}
+		return t.Object.Reference
+	default:
+		return ""
+	}
+}
+
+// Copy returns a copy of the value. Object refers to the same instance as the
+// original; Instance.Copy redirects it when the referent is copied as well.
+func (t ValueContentSource) Copy() Value {
+	return t
 }

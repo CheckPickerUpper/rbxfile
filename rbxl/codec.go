@@ -124,6 +124,15 @@ loop:
 					}
 					inst.Properties[chunk.PropertyName] = value
 				}
+			case arrayContentSource:
+				for i, bvalue := range props {
+					inst := instLookup[instChunk.InstanceIDs[i]]
+					value := decodeValue(&bvalue).(rbxfile.ValueContentSource)
+					if bvalue.SourceType == contentSourceObject {
+						value.Object = instLookup[int32(bvalue.Object)]
+					}
+					inst.Properties[chunk.PropertyName] = value
+				}
 			case *arrayOptional:
 				for i := 0; i < length; i++ {
 					inst := instLookup[instChunk.InstanceIDs[i]]
@@ -411,6 +420,19 @@ func decodeValue(val value) rbxfile.Value {
 			CachedFaceId: rbxfile.ValueContent(value.CachedFaceId),
 		}
 
+	case *valueSecurityCapabilities:
+		return rbxfile.ValueSecurityCapabilities(*value)
+
+	case *valueContentSource:
+		// Object must be resolved elsewhere.
+		content := rbxfile.ValueContentSource{
+			SourceType: rbxfile.ContentSourceType(value.SourceType),
+		}
+		if value.SourceType == contentSourceURI {
+			content.URI = string(value.URI)
+		}
+		return content
+
 	default:
 		return nil
 	}
@@ -632,6 +654,18 @@ func (c robloxCodec) Encode(root *rbxfile.Root) (model *formatModel, warn, err e
 						}
 						index := uint32(entry.index)
 						bvalue = (*valueSharedString)(&index)
+					case rbxfile.ValueContentSource:
+						content := encodeValue(value).(*valueContentSource)
+						if value.SourceType == rbxfile.ContentSourceObject {
+							// Convert an instance reference to a reference
+							// number, as with ValueReference.
+							ref, ok := refs[value.Object]
+							if !ok {
+								ref = nilInstance
+							}
+							content.Object = valueReference(ref)
+						}
+						bvalue = content
 					case rbxfile.ValueOptional:
 						propChunk.Properties.Set(i, encodeValue(value.Value()))
 						continue
@@ -993,6 +1027,20 @@ func encodeValue(val rbxfile.Value) value {
 			Style:        uint8(value.Style),
 			CachedFaceId: valueString(value.CachedFaceId),
 		}
+
+	case rbxfile.ValueSecurityCapabilities:
+		return (*valueSecurityCapabilities)(&value)
+
+	case rbxfile.ValueContentSource:
+		// Object must be resolved elsewhere.
+		content := &valueContentSource{
+			SourceType: int32(value.SourceType),
+			Object:     nilInstance,
+		}
+		if value.SourceType == rbxfile.ContentSourceURI {
+			content.URI = valueString(value.URI)
+		}
+		return content
 
 	default:
 		return nil

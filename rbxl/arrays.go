@@ -324,6 +324,10 @@ func newArray(t typeID, n int) array {
 		return make(arrayUniqueId, n)
 	case typeFont:
 		return make(arrayFont, n)
+	case typeSecurityCapabilities:
+		return make(arraySecurityCapabilities, n)
+	case typeContentSource:
+		return make(arrayContentSource, n)
 	}
 	return nil
 }
@@ -1566,3 +1570,240 @@ func (a arrayFont) Bytes(b []byte) []byte {
 }
 
 ////////////////////////////////////////////////////////////////////////////////
+
+////////////////////////////////////////////////////////////////////////////////
+
+type arraySecurityCapabilities []valueSecurityCapabilities
+
+func (arraySecurityCapabilities) Type() typeID {
+	return typeSecurityCapabilities
+}
+
+func (a arraySecurityCapabilities) Len() int {
+	return len(a)
+}
+
+func (a arraySecurityCapabilities) Get(i int) value {
+	v := a[i]
+	return &v
+}
+
+func (a arraySecurityCapabilities) Set(i int, v value) {
+	a[i] = *v.(*valueSecurityCapabilities)
+}
+
+func (a arraySecurityCapabilities) BytesLen() int {
+	return len(a) * zSecurityCapabilities
+}
+
+func (a arraySecurityCapabilities) Bytes(b []byte) []byte {
+	for _, v := range a {
+		b = v.Bytes(b)
+	}
+	return b
+}
+
+func (a arraySecurityCapabilities) Interleaved() {}
+
+////////////////////////////////////////////////////////////////////////////////
+
+type errContentSourceType struct {
+	Index int
+	Type  int32
+}
+
+func (err errContentSourceType) Error() string {
+	return fmt.Sprintf("element %d has unknown content source type %d", err.Index, err.Type)
+}
+
+type errContentCount struct {
+	Kind string
+	Got  uint32
+	Want int
+}
+
+func (err errContentCount) Error() string {
+	return fmt.Sprintf("content has %d %s where its source types require %d", err.Got, err.Kind, err.Want)
+}
+
+// arrayContentSource is encoded as several arrays in sequence:
+//
+//     - The source type of each value, as an array of ints.
+//     - A count, then the URI of each value having a URI, in order.
+//     - A count, then the referent of each value having an object, in order,
+//       as an array of references.
+//     - A count, then that many references to objects outside of the file.
+//       These are meaningful only to Roblox; they are skipped when decoding,
+//       and none are encoded.
+type arrayContentSource []valueContentSource
+
+func (arrayContentSource) Type() typeID {
+	return typeContentSource
+}
+
+func (a arrayContentSource) Len() int {
+	return len(a)
+}
+
+func (a arrayContentSource) Get(i int) value {
+	v := a[i]
+	return &v
+}
+
+func (a arrayContentSource) Set(i int, v value) {
+	a[i] = *v.(*valueContentSource)
+}
+
+func (a arrayContentSource) BytesLen() int {
+	n := len(a)*zInt + zu32*3
+	for _, v := range a {
+		switch v.SourceType {
+		case contentSourceURI:
+			n += v.URI.BytesLen()
+		case contentSourceObject:
+			n += zReference
+		}
+	}
+	return n
+}
+
+func (a arrayContentSource) Bytes(b []byte) []byte {
+	sourceTypes := make(arrayInt, len(a))
+	uris := make([]valueString, 0, len(a))
+	objects := make(arrayReference, 0)
+	for i, v := range a {
+		switch v.SourceType {
+		case contentSourceURI:
+			uris = append(uris, v.URI)
+		case contentSourceObject:
+			objects = append(objects, v.Object)
+		default:
+			// A value of any other source type has nothing that can be
+			// encoded, so it is written as having no content.
+			continue
+		}
+		sourceTypes[i] = valueInt(v.SourceType)
+	}
+
+	// An empty array cannot be interleaved.
+	if len(sourceTypes) > 0 {
+		b, _ = arrayToBytes(b, sourceTypes)
+	}
+
+	b = appendUint32(b, le, uint32(len(uris)))
+	for _, uri := range uris {
+		b = uri.Bytes(b)
+	}
+
+	b = appendUint32(b, le, uint32(len(objects)))
+	if len(objects) > 0 {
+		b, _ = arrayToBytes(b, objects)
+	}
+
+	// No external objects.
+	b = appendUint32(b, le, 0)
+
+	return b
+}
+
+func (a arrayContentSource) FromBytes(b []byte) (n int, err error) {
+	// readCount reads a count from b.
+	readCount := func() (count uint32, err error) {
+		if len(b) < zu32 {
+			return 0, buflenError{exp: uint64(n + zu32), got: n + len(b)}
+		}
+		n += zu32
+		return readUint32(&b, le), nil
+	}
+
+	// readRefs reads an array of count references from b.
+	readRefs := func(count int) (refs arrayReference, err error) {
+		refs = make(arrayReference, count)
+		size := count * zReference
+		if len(b) < size {
+			return nil, buflenError{exp: uint64(n + size), got: n + len(b)}
+		}
+		if count > 0 {
+			if _, err := arrayFromBytes(b[:size], refs); err != nil {
+				return nil, err
+			}
+		}
+		n += size
+		b = b[size:]
+		return refs, nil
+	}
+
+	sourceTypes := make(arrayInt, len(a))
+	if size := len(a) * zInt; len(b) < size {
+		return n, buflenError{exp: uint64(size), got: len(b)}
+	} else if size > 0 {
+		if _, err := arrayFromBytes(b[:size], sourceTypes); err != nil {
+			return n, err
+		}
+		n += size
+		b = b[size:]
+	}
+
+	var uriCount, objectCount int
+	for i, sourceType := range sourceTypes {
+		switch sourceType {
+		case contentSourceNone:
+		case contentSourceURI:
+			uriCount++
+		case contentSourceObject:
+			objectCount++
+		default:
+			return n, errContentSourceType{Index: i, Type: int32(sourceType)}
+		}
+	}
+
+	count, err := readCount()
+	if err != nil {
+		return n, err
+	}
+	if uint64(count) != uint64(uriCount) {
+		return n, errContentCount{Kind: "URIs", Got: count, Want: uriCount}
+	}
+	uris := make([]valueString, uriCount)
+	for i := range uris {
+		nn, err := uris[i].FromBytes(b)
+		if err != nil {
+			return n, indexError{Index: i, Cause: err}
+		}
+		n += nn
+		b = b[nn:]
+	}
+
+	if count, err = readCount(); err != nil {
+		return n, err
+	}
+	if uint64(count) != uint64(objectCount) {
+		return n, errContentCount{Kind: "objects", Got: count, Want: objectCount}
+	}
+	objects, err := readRefs(objectCount)
+	if err != nil {
+		return n, err
+	}
+
+	if count, err = readCount(); err != nil {
+		return n, err
+	}
+	if uint64(len(b)) < uint64(count)*zReference {
+		return n, buflenError{exp: uint64(n) + uint64(count)*zReference, got: n + len(b)}
+	}
+	n += int(count) * zReference
+
+	for i, sourceType := range sourceTypes {
+		a[i] = valueContentSource{SourceType: int32(sourceType)}
+		switch sourceType {
+		case contentSourceURI:
+			a[i].URI = uris[0]
+			uris = uris[1:]
+		case contentSourceObject:
+			a[i].Object = objects[0]
+			objects = objects[1:]
+		}
+	}
+
+	return n, nil
+}

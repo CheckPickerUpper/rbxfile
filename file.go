@@ -117,6 +117,16 @@ func (inst *Instance) copy(refs, crefs References, propRefs *[]PropRef) *Instanc
 			})
 			continue
 		}
+		if value, ok := value.(ValueContentSource); ok && value.Object != nil {
+			// Resolve fills in the referent of the placeholder.
+			clone.Properties[name] = ValueContentSource{SourceType: value.SourceType, URI: value.URI}
+			*propRefs = append(*propRefs, PropRef{
+				Instance:  clone,
+				Property:  name,
+				Reference: refs.Get(value.Object),
+			})
+			continue
+		}
 		clone.Properties[name] = value.Copy()
 	}
 	for i, child := range inst.Children {

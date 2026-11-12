@@ -94,11 +94,13 @@ const (
 	typeOptional           typeID = 0x1E
 	typeUniqueId           typeID = 0x1F
 	typeFont               typeID = 0x20
+	typeSecurityCapabilities typeID = 0x21
+	typeContentSource        typeID = 0x22
 )
 
 // Valid returns whether the type has a valid value.
 func (t typeID) Valid() bool {
-	return typeString <= t && t <= typeFont && t != typeSignedString
+	return typeString <= t && t <= typeContentSource && t != typeSignedString
 }
 
 // Size returns the number of bytes required to hold a value of the type.
@@ -170,6 +172,10 @@ func (t typeID) Size() int {
 		return zUniqueId
 	case typeFont:
 		return zFont
+	case typeSecurityCapabilities:
+		return zSecurityCapabilities
+	case typeContentSource:
+		return zContentSource
 	default:
 		return zInvalid
 	}
@@ -281,6 +287,10 @@ func (t typeID) String() string {
 		return "UniqueId"
 	case typeFont:
 		return "Font"
+	case typeSecurityCapabilities:
+		return "SecurityCapabilities"
+	case typeContentSource:
+		return "ContentSource"
 	default:
 		return "Invalid"
 	}
@@ -351,6 +361,10 @@ func (t typeID) ValueType() rbxfile.Type {
 		return rbxfile.TypeUniqueId
 	case typeFont:
 		return rbxfile.TypeFont
+	case typeSecurityCapabilities:
+		return rbxfile.TypeSecurityCapabilities
+	case typeContentSource:
+		return rbxfile.TypeContentSource
 	default:
 		return rbxfile.TypeInvalid
 	}
@@ -425,6 +439,10 @@ func fromValueType(t rbxfile.Type) typeID {
 		return typeUniqueId
 	case rbxfile.TypeFont:
 		return typeFont
+	case rbxfile.TypeSecurityCapabilities:
+		return typeSecurityCapabilities
+	case rbxfile.TypeContentSource:
+		return typeContentSource
 	default:
 		return typeInvalid
 	}
@@ -515,6 +533,10 @@ func newValue(typ typeID) value {
 		return new(valueUniqueId)
 	case typeFont:
 		return new(valueFont)
+	case typeSecurityCapabilities:
+		return new(valueSecurityCapabilities)
+	case typeContentSource:
+		return new(valueContentSource)
 	}
 	return nil
 }
@@ -2331,6 +2353,97 @@ func (v valueFont) Dump(w *bufio.Writer, indent int) {
 
 	dumpNewline(w, indent)
 	w.WriteByte('}')
+}
+
+////////////////////////////////////////////////////////////////
+
+const zSecurityCapabilities = zu64
+
+// valueSecurityCapabilities is a field of bits, encoded in the same way as
+// valueInt64.
+type valueSecurityCapabilities uint64
+
+func (valueSecurityCapabilities) Type() typeID {
+	return typeSecurityCapabilities
+}
+
+func (v valueSecurityCapabilities) BytesLen() int {
+	return zSecurityCapabilities
+}
+
+func (v valueSecurityCapabilities) Bytes(b []byte) []byte {
+	return appendUint64(b, be, encodeZigzag64(int64(v)))
+}
+
+func (v *valueSecurityCapabilities) FromBytes(b []byte) (n int, err error) {
+	if n, err = checkLengthConst(v, b); err != nil {
+		return n, err
+	}
+	*v = valueSecurityCapabilities(decodeZigzag64(binary.BigEndian.Uint64(b)))
+	return n, nil
+}
+
+func (v valueSecurityCapabilities) Dump(w *bufio.Writer, indent int) {
+	w.Write(strconv.AppendUint(nil, uint64(v), 10))
+}
+
+////////////////////////////////////////////////////////////////
+
+// Values of SourceType in valueContentSource.
+const (
+	contentSourceNone   = 0
+	contentSourceURI    = 1
+	contentSourceObject = 2
+)
+
+const zContentSource = zOther // Encoded by arrayContentSource.
+
+// valueContentSource is content that comes from either a URI or an object.
+// SourceType selects which of URI and Object is meaningful.
+//
+// A value has no encoding of its own; an array of them is encoded as a whole.
+// A lone value is encoded as an array of one.
+type valueContentSource struct {
+	SourceType int32
+	URI        valueString
+	Object     valueReference
+}
+
+func (valueContentSource) Type() typeID {
+	return typeContentSource
+}
+
+func (v valueContentSource) BytesLen() int {
+	return arrayContentSource{v}.BytesLen()
+}
+
+func (v valueContentSource) Bytes(b []byte) []byte {
+	return arrayContentSource{v}.Bytes(b)
+}
+
+func (v *valueContentSource) FromBytes(b []byte) (n int, err error) {
+	a := make(arrayContentSource, 1)
+	if n, err = a.FromBytes(b); err != nil {
+		return n, err
+	}
+	*v = a[0]
+	return n, nil
+}
+
+func (v valueContentSource) Dump(w *bufio.Writer, indent int) {
+	switch v.SourceType {
+	case contentSourceNone:
+		w.WriteString("None")
+	case contentSourceURI:
+		w.WriteString("Uri: ")
+		v.URI.Dump(w, indent)
+	case contentSourceObject:
+		w.WriteString("Object: ")
+		v.Object.Dump(w, indent)
+	default:
+		w.WriteString("invalid source type ")
+		w.Write(strconv.AppendInt(nil, int64(v.SourceType), 10))
+	}
 }
 
 ////////////////////////////////////////////////////////////////

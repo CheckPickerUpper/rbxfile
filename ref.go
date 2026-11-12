@@ -27,8 +27,15 @@ func (refs References) Resolve(propRef PropRef) bool {
 		return false
 	}
 	referent := refs[propRef.Reference]
-	propRef.Instance.Properties[propRef.Property] = ValueReference{
-		Instance: referent,
+	if content, ok := propRef.Instance.Properties[propRef.Property].(ValueContentSource); ok {
+		// The property already holds the content whose Object is to be
+		// resolved.
+		content.Object = referent
+		propRef.Instance.Properties[propRef.Property] = content
+	} else {
+		propRef.Instance.Properties[propRef.Property] = ValueReference{
+			Instance: referent,
+		}
 	}
 	return referent != nil && !IsEmptyReference(propRef.Reference)
 }
