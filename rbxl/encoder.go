@@ -32,7 +32,8 @@ func (e Encoder) Encode(w io.Writer, root *rbxfile.Root) (warn, err error) {
 		return warn, CodecError{Cause: err}
 	}
 
-	return e.encode(w, f, false)
+	ew, err := e.encode(w, f, false)
+	return errors.Union(warn, ew), err
 }
 
 func encodeError(w *parse.BinaryWriter, err error) error {
