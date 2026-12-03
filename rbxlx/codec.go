@@ -74,7 +74,7 @@ func (dec *rdecoder) decode() error {
 	}
 
 	dec.root = new(rbxfile.Root)
-	dec.root.Instances, _ = dec.getItems(nil, dec.document.Root.Tags)
+	dec.root.Instances = dec.getItems(nil, dec.document.Root.Tags)
 
 	for _, tag := range dec.document.Root.Tags {
 		switch tag.StartName {
@@ -120,8 +120,10 @@ func (dec *rdecoder) decode() error {
 	return nil
 }
 
-func (dec *rdecoder) getItems(parent *rbxfile.Instance, tags []*documentTag) (instances []*rbxfile.Instance, properties map[string]rbxfile.Value) {
-	properties = make(map[string]rbxfile.Value)
+// getItems decodes the Item tags among tags into instances, which it returns,
+// and fills parent's Properties from the first Properties tag.
+func (dec *rdecoder) getItems(parent *rbxfile.Instance, tags []*documentTag) []*rbxfile.Instance {
+	var instances []*rbxfile.Instance
 	hasProps := false
 
 	for _, tag := range tags {
@@ -142,8 +144,7 @@ func (dec *rdecoder) getItems(parent *rbxfile.Instance, tags []*documentTag) (in
 				}
 			}
 
-			var children []*rbxfile.Instance
-			children, instance.Properties = dec.getItems(instance, tag.Tags)
+			children := dec.getItems(instance, tag.Tags)
 			instance.Children = make([]*rbxfile.Instance, len(children))
 			for i, child := range children {
 				instance.Children[i] = child
@@ -157,16 +158,17 @@ func (dec *rdecoder) getItems(parent *rbxfile.Instance, tags []*documentTag) (in
 			}
 			hasProps = true
 
+			parent.Properties = make(map[string]rbxfile.Value, len(tag.Tags))
 			for _, property := range tag.Tags {
 				name, value, ok := dec.getProperty(property, parent)
 				if ok {
-					properties[name] = value
+					parent.Properties[name] = value
 				}
 			}
 		}
 	}
 
-	return instances, properties
+	return instances
 }
 
 // DecodeProperties decodes a list of tags as properties to a given instance.
