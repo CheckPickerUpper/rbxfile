@@ -1422,7 +1422,9 @@ func (a arrayOptional) Get(i int) value {
 func (a arrayOptional) Set(i int, v value) {
 	switch v := v.(type) {
 	case nil:
-		a.Values.Set(i, newValue(typeCFrame))
+		// An absent value still has a CFrame in the array; rbx_binary writes
+		// the identity rotation there.
+		a.Values.Set(i, &valueCFrame{Special: cframeIdentity})
 		a.Present[i] = false
 	default:
 		a.Values.Set(i, v)

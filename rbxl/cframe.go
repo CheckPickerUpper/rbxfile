@@ -23,6 +23,9 @@ func matrixFromID(i uint8) (m [9]float32) {
 
 var _0 = float32(math.Copysign(0, -1))
 
+// cframeIdentity is the special ID of the identity rotation.
+const cframeIdentity uint8 = 0x02
+
 // DIFF: Unspecified IDs produce either invalid matrices or garbage values, so
 // these are assumed to be undefined.
 var cframeSpecialMatrix = map[uint8][9]float32{
