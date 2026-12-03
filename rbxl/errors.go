@@ -229,6 +229,84 @@ func (err MismatchedPropertyTypes) Error() string {
 	return fmt.Sprintf("mismatched types %s and %s for property %s.%s in instances #%d and #%d", err.Found, err.Expected, err.Class, err.Property, err.FoundInstance, err.ExpectedInstance)
 }
 
+// DecodeOmission is why the decoder left part of a file out of the tree it
+// returns. It is the cause of the ChunkError warning that reports it.
+//
+//sumtype:decl
+type DecodeOmission interface {
+	error
+	isDecodeOmission()
+}
+
+func (UnknownPropertyClass) isDecodeOmission()        {}
+func (PropertyWithoutValues) isDecodeOmission()       {}
+func (SharedStringIndexOutOfRange) isDecodeOmission() {}
+func (MissingChild) isDecodeOmission()                {}
+func (MissingParent) isDecodeOmission()               {}
+
+// UnknownPropertyClass is a property chunk left out because its class ID names
+// no instance chunk.
+type UnknownPropertyClass struct {
+	ClassID int32
+}
+
+func (err UnknownPropertyClass) Error() string {
+	return fmt.Sprintf("class `%d` of property group is invalid or unknown", err.ClassID)
+}
+
+// PropertyWithoutValues is a property chunk left out because it ends after
+// the property's name, with no value array.
+type PropertyWithoutValues struct {
+	Class    string
+	Property string
+}
+
+func (err PropertyWithoutValues) Error() string {
+	return fmt.Sprintf("no value type for property %s.%s", err.Class, err.Property)
+}
+
+// SharedStringIndexOutOfRange is a SharedString property left out of one
+// instance because its index names no entry of the shared string chunk.
+type SharedStringIndexOutOfRange struct {
+	Class    string
+	Property string
+	// Instance is the referent of the instance holding the value.
+	Instance int32
+	// Index is the index the value holds, and Count is how many shared
+	// strings the file has.
+	Index uint32
+	Count int
+}
+
+func (err SharedStringIndexOutOfRange) Error() string {
+	return fmt.Sprintf("shared string index %d for property %s.%s in instance #%d is out of range [0,%d)", err.Index, err.Class, err.Property, err.Instance, err.Count)
+}
+
+// MissingChild is a parent link left out because its child referent names no
+// instance.
+type MissingChild struct {
+	// Position is the link's position in the parent chunk.
+	Position int
+	Child    int32
+}
+
+func (err MissingChild) Error() string {
+	return fmt.Sprintf("child #%d: id %d does not exist", err.Position, err.Child)
+}
+
+// MissingParent is an instance left out of the tree because its parent
+// referent names no instance.
+type MissingParent struct {
+	// Position is the link's position in the parent chunk.
+	Position int
+	Child    int32
+	Parent   int32
+}
+
+func (err MissingParent) Error() string {
+	return fmt.Sprintf("child #%d: id %d has parent id %d, which does not exist", err.Position, err.Child, err.Parent)
+}
+
 // UnexpectedArrayType is an array inside a value array whose type ID is not
 // the one its container holds, such as an optional's inner array that is not
 // CFrame.

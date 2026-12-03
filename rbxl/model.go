@@ -674,7 +674,7 @@ func (c *chunkProperty) Decode(r io.Reader, groupLookup map[int32]*chunkInstance
 	}
 	inst, ok := groupLookup[c.ClassID]
 	if !ok {
-		fr.Add(0, fmt.Errorf("unknown ID `%d`", c.ClassID))
+		fr.Add(0, UnknownPropertyClass{ClassID: c.ClassID})
 		return fr.End()
 	}
 

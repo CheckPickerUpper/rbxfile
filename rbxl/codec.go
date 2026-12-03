@@ -21,8 +21,10 @@ func chunkError(i int, c chunk, err error) error {
 	return ChunkError{Index: i, Sig: c.Signature(), Cause: err}
 }
 
-func chunkWarn(errs errors.Errors, i int, c chunk, format string, v ...interface{}) errors.Errors {
-	return append(errs, ChunkError{Index: i, Sig: c.Signature(), Cause: fmt.Errorf(format, v...)})
+// warnOmission records that the decoder left part of chunk c, at position i,
+// out of the tree.
+func warnOmission(errs errors.Errors, i int, c chunk, cause DecodeOmission) errors.Errors {
+	return append(errs, ChunkError{Index: i, Sig: c.Signature(), Cause: cause})
 }
 
 type errBounds struct {
@@ -107,12 +109,12 @@ loop:
 
 			instChunk, ok := model.groupLookup[chunk.ClassID]
 			if !ok {
-				warns = chunkWarn(warns, ic, chunk, "class `%d` of property group is invalid or unknown", chunk.ClassID)
+				warns = warnOmission(warns, ic, chunk, UnknownPropertyClass{ClassID: chunk.ClassID})
 				continue
 			}
 
 			if chunk.Properties == nil {
-				warns = chunkWarn(warns, ic, chunk, "no value type")
+				warns = warnOmission(warns, ic, chunk, PropertyWithoutValues{Class: instChunk.ClassName, Property: chunk.PropertyName})
 				continue
 			}
 
@@ -130,14 +132,12 @@ loop:
 				}
 			case arraySharedString:
 				for i, bvalue := range props {
-					inst := instLookup[instChunk.InstanceIDs[i]]
-					i := int(bvalue)
-					var value rbxfile.ValueSharedString
-					// TODO: How are invalid indexes handled?
-					if i >= 0 && i < len(sharedStrings) {
-						value = rbxfile.ValueSharedString(sharedStrings[i].Value)
+					referent := instChunk.InstanceIDs[i]
+					if uint64(bvalue) >= uint64(len(sharedStrings)) {
+						warns = warnOmission(warns, ic, chunk, SharedStringIndexOutOfRange{Class: instChunk.ClassName, Property: chunk.PropertyName, Instance: referent, Index: uint32(bvalue), Count: len(sharedStrings)})
+						continue
 					}
-					inst.Properties[chunk.PropertyName] = value
+					instLookup[referent].Properties[chunk.PropertyName] = rbxfile.ValueSharedString(sharedStrings[bvalue].Value)
 				}
 			case arrayContentSource:
 				for i, bvalue := range props {
@@ -182,7 +182,7 @@ loop:
 
 				child := instLookup[ref]
 				if child == nil {
-					warns = chunkWarn(warns, ic, chunk, "child #%d: id %d does not exist", i, ref)
+					warns = warnOmission(warns, ic, chunk, MissingChild{Position: i, Child: ref})
 					continue
 				}
 
@@ -192,8 +192,8 @@ loop:
 				}
 
 				parent, ok := instLookup[chunk.Parents[i]]
-				//TODO: overriding with a nil referent vs non-existent referent.
 				if !ok {
+					warns = warnOmission(warns, ic, chunk, MissingParent{Position: i, Child: ref, Parent: chunk.Parents[i]})
 					continue
 				}
 
