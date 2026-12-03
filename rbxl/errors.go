@@ -261,7 +261,6 @@ type DecodeOmission interface {
 
 func (UnknownChunk) isDecodeOmission()                {}
 func (UndecodableChunk) isDecodeOmission()            {}
-func (UnknownPropertyClass) isDecodeOmission()        {}
 func (PropertyWithoutValues) isDecodeOmission()       {}
 func (SharedStringIndexOutOfRange) isDecodeOmission() {}
 func (MissingChild) isDecodeOmission()                {}
