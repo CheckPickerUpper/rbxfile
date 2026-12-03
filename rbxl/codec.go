@@ -126,9 +126,13 @@ loop:
 			switch props := chunk.Properties.(type) {
 			case arrayReference:
 				for i, bvalue := range props {
-					inst := instLookup[instChunk.InstanceIDs[i]]
-					value := rbxfile.ValueReference{Instance: instLookup[int32(bvalue)]}
-					inst.Properties[chunk.PropertyName] = value
+					referent := instChunk.InstanceIDs[i]
+					target, isKnown := instLookup[int32(bvalue)]
+					if !isKnown {
+						warns = warnOmission(warns, ic, chunk, MissingReferenceTarget{Class: instChunk.ClassName, Property: chunk.PropertyName, Instance: referent, Target: int32(bvalue)})
+						continue
+					}
+					instLookup[referent].Properties[chunk.PropertyName] = rbxfile.ValueReference{Instance: target}
 				}
 			case arraySharedString:
 				for i, bvalue := range props {
@@ -141,12 +145,17 @@ loop:
 				}
 			case arrayContentSource:
 				for i, bvalue := range props {
-					inst := instLookup[instChunk.InstanceIDs[i]]
+					referent := instChunk.InstanceIDs[i]
 					value := decodeValue(&bvalue).(rbxfile.ValueContentSource)
 					if bvalue.SourceType == contentSourceObject {
-						value.Object = instLookup[int32(bvalue.Object)]
+						target, isKnown := instLookup[int32(bvalue.Object)]
+						if !isKnown {
+							warns = warnOmission(warns, ic, chunk, MissingReferenceTarget{Class: instChunk.ClassName, Property: chunk.PropertyName, Instance: referent, Target: int32(bvalue.Object)})
+							continue
+						}
+						value.Object = target
 					}
-					inst.Properties[chunk.PropertyName] = value
+					instLookup[referent].Properties[chunk.PropertyName] = value
 				}
 			case *arrayOptional:
 				for i := 0; i < length; i++ {

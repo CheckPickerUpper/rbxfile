@@ -243,6 +243,23 @@ func (PropertyWithoutValues) isDecodeOmission()       {}
 func (SharedStringIndexOutOfRange) isDecodeOmission() {}
 func (MissingChild) isDecodeOmission()                {}
 func (MissingParent) isDecodeOmission()               {}
+func (MissingReferenceTarget) isDecodeOmission()      {}
+
+// MissingReferenceTarget is a Ref or Content property left out of one
+// instance because the referent it holds names no instance. Reading it as an
+// empty reference would replace the file's value with one it does not hold.
+type MissingReferenceTarget struct {
+	Class    string
+	Property string
+	// Instance is the referent of the instance holding the value, and
+	// Target is the referent the value holds.
+	Instance int32
+	Target   int32
+}
+
+func (err MissingReferenceTarget) Error() string {
+	return fmt.Sprintf("reference to id %d for property %s.%s in instance #%d names no instance", err.Target, err.Class, err.Property, err.Instance)
+}
 
 // UnknownPropertyClass is a property chunk left out because its class ID names
 // no instance chunk.
