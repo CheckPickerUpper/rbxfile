@@ -593,6 +593,14 @@ func (c robloxCodec) Encode(root *rbxfile.Root) (model *formatModel, warn, err e
 							warns = chunkWarn(warns, i, instChunk, "unknown type %d for optional in property %s.%s in instance #%d, chunk skipped", byte(opt.ValueType()), inst.ClassName, name, ref)
 							continue checkPropType
 						}
+						// Type 0x1E is OptionalCoordinateFrame: its inner
+						// array is always CFrame, and readers refuse any
+						// other inner type ID.
+						if optionType != typeCFrame {
+							delete(propChunkMap, name)
+							warns = chunkWarn(warns, i, instChunk, "optional %s for property %s.%s in instance #%d holds a type other than CFrame, chunk skipped", optionType, inst.ClassName, name, ref)
+							continue checkPropType
+						}
 					}
 					instRef = ref
 					continue
