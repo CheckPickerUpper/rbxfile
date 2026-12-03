@@ -37,24 +37,6 @@ type InstanceHandle struct {
 	referent int32
 }
 
-// Parent is where Add places a subtree.
-//
-//sumtype:decl
-type Parent interface {
-	isParent()
-}
-
-// AtRoot places a subtree at the top level of the file.
-type AtRoot struct{}
-
-// Under places a subtree as the last child of an instance added earlier.
-type Under struct {
-	Instance InstanceHandle
-}
-
-func (AtRoot) isParent() {}
-func (Under) isParent()  {}
-
 // AddOutcome is what adding a subtree ended as. Every outcome but Added
 // leaves the Builder as it was.
 //
@@ -81,9 +63,11 @@ type EmptiedReference struct {
 	Target   *rbxfile.Instance
 }
 
-// UnknownParent is a parent that names no instance of this Builder: an
-// InstanceHandle from another Builder or one not made by Add, or no parent.
-type UnknownParent struct{}
+// UnknownParent is a parent handle that names no instance of this Builder:
+// one from another Builder, or one not made by Add.
+type UnknownParent struct {
+	Parent InstanceHandle
+}
 
 // NoSubtree is an Add given no instance.
 type NoSubtree struct{}
@@ -106,23 +90,25 @@ func (NoSubtree) isAddOutcome()       {}
 func (RefusedProperty) isAddOutcome() {}
 func (RefusedDefault) isAddOutcome()  {}
 
-// Add moves subtree's instances and property values into the Builder under
-// parent. A Ref or Content property pointing into the subtree keeps its
-// target; one pointing outside it is written as an empty reference and
-// listed in Added. An instance reached twice within the subtree is added
-// once; an instance in two subtrees is added twice.
-func (builder *Builder) Add(parent Parent, subtree *rbxfile.Instance) AddOutcome {
-	parentReferent := int32(nilInstance)
-	switch parent := parent.(type) {
-	case AtRoot:
-	case Under:
-		if parent.Instance.builder != builder {
-			return UnknownParent{}
-		}
-		parentReferent = parent.Instance.referent
-	case nil:
-		return UnknownParent{}
+// AddAtRoot moves subtree's instances and property values into the Builder
+// at the top level of the file. A Ref or Content property pointing into the
+// subtree keeps its target; one pointing outside it is written as an empty
+// reference and listed in Added. An instance reached twice within the
+// subtree is added once; an instance in two subtrees is added twice.
+func (builder *Builder) AddAtRoot(subtree *rbxfile.Instance) AddOutcome {
+	return addUnderReferent(builder, nilInstance, subtree)
+}
+
+// AddUnder is AddAtRoot with subtree placed as the last child of parent, an
+// instance added earlier.
+func (builder *Builder) AddUnder(parent InstanceHandle, subtree *rbxfile.Instance) AddOutcome {
+	if parent.builder != builder {
+		return UnknownParent{Parent: parent}
 	}
+	return addUnderReferent(builder, parent.referent, subtree)
+}
+
+func addUnderReferent(builder *Builder, parentReferent int32, subtree *rbxfile.Instance) AddOutcome {
 	if subtree == nil {
 		return NoSubtree{}
 	}
