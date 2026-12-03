@@ -584,6 +584,7 @@ func (c robloxCodec) Encode(root *rbxfile.Root) (model *formatModel, warn, err e
 					if c.Mode != Place && propType == typeUniqueId {
 						// UniqueId type only present in place format.
 						delete(propChunkMap, name)
+						warns = chunkWarn(warns, i, instChunk, "UniqueId property %s.%s in instance #%d is written only in place files, chunk skipped", inst.ClassName, name, ref)
 						continue checkPropType
 					}
 					if opt, ok := prop.(rbxfile.ValueOptional); ok {
