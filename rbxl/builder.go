@@ -2,7 +2,6 @@ package rbxl
 
 import (
 	"cmp"
-	"errors"
 	"io"
 	"slices"
 	"strings"
@@ -296,6 +295,7 @@ type NotWritten struct {
 
 func (Written) isEncodeOutcome()    {}
 func (NotWritten) isEncodeOutcome() {}
+func (NilWriter) isEncodeOutcome()  {}
 
 // Encode writes the file the added subtrees make to w, with metadata as the
 // file's metadata chunk. It leaves the Builder unchanged, so more subtrees can
@@ -303,7 +303,7 @@ func (NotWritten) isEncodeOutcome() {}
 func (builder *Builder) Encode(w io.Writer, metadata map[string]string) EncodeOutcome {
 	switch w.(type) {
 	case nil:
-		return NotWritten{Cause: errors.New("nil writer")}
+		return NilWriter{}
 	}
 	warnings, err := builder.encoder.encode(w, formatModelFromColumns(builder.columns, metadata), false)
 	switch err.(type) {

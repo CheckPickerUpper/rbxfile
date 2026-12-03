@@ -9,6 +9,27 @@ import (
 	"github.com/robloxapi/rbxfile"
 )
 
+// NilReader is a read given no io.Reader.
+type NilReader struct{}
+
+func (NilReader) Error() string {
+	return "nil reader"
+}
+
+// NilWriter is a write given no io.Writer.
+type NilWriter struct{}
+
+func (NilWriter) Error() string {
+	return "nil writer"
+}
+
+// NilRoot is an encode given no rbxfile.Root.
+type NilRoot struct{}
+
+func (NilRoot) Error() string {
+	return "Root is nil"
+}
+
 var (
 	// Indicates an unexpected file signature.
 	errInvalidSig = errors.New("invalid signature")

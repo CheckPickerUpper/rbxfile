@@ -17,10 +17,10 @@ import (
 // Returns ErrXML if the the data is in the legacy XML format.
 func (d Decoder) Dump(w io.Writer, r io.Reader) (warn, err error) {
 	if r == nil {
-		return nil, errors.New("nil reader")
+		return nil, NilReader{}
 	}
 	if w == nil {
-		return nil, errors.New("nil writer")
+		return nil, NilWriter{}
 	}
 
 	f, buf, ws, err := d.decode(r, false)

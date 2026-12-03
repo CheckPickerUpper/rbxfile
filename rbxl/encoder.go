@@ -29,7 +29,7 @@ type Encoder struct {
 // Encode formats root according to the rbxl format, and writers it to w.
 func (e Encoder) Encode(w io.Writer, root *rbxfile.Root) (warn, err error) {
 	if w == nil {
-		return nil, errors.New("nil writer")
+		return nil, NilWriter{}
 	}
 
 	codec := robloxCodec{Mode: e.Mode, Defaults: e.Defaults}

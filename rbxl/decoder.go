@@ -37,7 +37,7 @@ type Decoder struct {
 // format.
 func (d Decoder) Decode(r io.Reader) (root *rbxfile.Root, warn, err error) {
 	if r == nil {
-		return nil, nil, errors.New("nil reader")
+		return nil, nil, NilReader{}
 	}
 
 	f, buf, w, err := d.decode(r, false)
@@ -69,7 +69,7 @@ func (d Decoder) Decode(r io.Reader) (root *rbxfile.Root, warn, err error) {
 // Returns ErrXML if the the data is in the legacy XML format.
 func (d Decoder) Decompress(w io.Writer, r io.Reader) (warn, err error) {
 	if r == nil {
-		return nil, errors.New("nil reader")
+		return nil, NilReader{}
 	}
 
 	f, buf, ws, err := d.decode(r, true)

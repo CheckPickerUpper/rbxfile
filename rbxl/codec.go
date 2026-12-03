@@ -468,7 +468,7 @@ func decodeValue(val value) rbxfile.Value {
 // to an instance outside the tree is written as an empty reference.
 func (c robloxCodec) Encode(root *rbxfile.Root) (model *formatModel, warn, err error) {
 	if root == nil {
-		return nil, nil, errors.New("Root is nil")
+		return nil, nil, NilRoot{}
 	}
 	var warns errors.Errors
 
