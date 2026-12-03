@@ -238,6 +238,8 @@ type DecodeOmission interface {
 	isDecodeOmission()
 }
 
+func (UnknownChunk) isDecodeOmission()                {}
+func (UndecodableChunk) isDecodeOmission()            {}
 func (UnknownPropertyClass) isDecodeOmission()        {}
 func (PropertyWithoutValues) isDecodeOmission()       {}
 func (SharedStringIndexOutOfRange) isDecodeOmission() {}
@@ -261,8 +263,34 @@ func (err MissingReferenceTarget) Error() string {
 	return fmt.Sprintf("reference to id %d for property %s.%s in instance #%d names no instance", err.Target, err.Class, err.Property, err.Instance)
 }
 
-// UnknownPropertyClass is a property chunk left out because its class ID names
-// no instance chunk.
+// UnknownChunk is a chunk left out because its signature names no chunk the
+// format defines. Its bytes are kept, so writing the format model back keeps
+// it.
+type UnknownChunk struct {
+	Signature uint32
+}
+
+func (err UnknownChunk) Error() string {
+	return fmt.Sprintf("unknown chunk signature %s", sig(err.Signature))
+}
+
+// UndecodableChunk is a chunk left out because its payload could not be read,
+// for Cause. Its bytes are kept, so writing the format model back keeps it.
+type UndecodableChunk struct {
+	Cause error
+}
+
+func (err UndecodableChunk) Error() string {
+	return err.Cause.Error()
+}
+
+func (err UndecodableChunk) Unwrap() error {
+	return err.Cause
+}
+
+// UnknownPropertyClass is a property chunk left out because its class ID
+// names no instance chunk read before it. It is the Cause of the chunk's
+// UndecodableChunk.
 type UnknownPropertyClass struct {
 	ClassID int32
 }

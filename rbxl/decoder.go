@@ -238,13 +238,13 @@ func (d Decoder) decodeChunks(f *formatModel, fr *parse.BinaryReader, warns *err
 			chunk = &ch
 		default:
 			chunk = &chunkUnknown{rawChunk: *rawChunk}
-			*warns = warns.Append(ChunkError{Index: i, Sig: sig(rawChunk.signature), Cause: errUnknownChunkSig})
+			*warns = warnOmission(*warns, i, chunk, UnknownChunk{Signature: rawChunk.signature})
 		}
 
 		chunk.SetCompressed(bool(rawChunk.compressed))
 
 		if err != nil {
-			*warns = warns.Append(ChunkError{Index: i, Sig: sig(rawChunk.signature), Cause: err})
+			*warns = warnOmission(*warns, i, chunk, UndecodableChunk{Cause: err})
 			f.Chunks = append(f.Chunks, &chunkErrored{
 				chunk:  chunk,
 				Offset: n,

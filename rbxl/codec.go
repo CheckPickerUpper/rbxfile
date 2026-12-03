@@ -108,11 +108,7 @@ loop:
 			}
 			// No error if TypeCount > actual count.
 
-			instChunk, ok := model.groupLookup[chunk.ClassID]
-			if !ok {
-				warns = warnOmission(warns, ic, chunk, UnknownPropertyClass{ClassID: chunk.ClassID})
-				continue
-			}
+			instChunk := chunk.class
 
 			if chunk.Properties == nil {
 				warns = warnOmission(warns, ic, chunk, PropertyWithoutValues{Class: instChunk.ClassName, Property: chunk.PropertyName})
