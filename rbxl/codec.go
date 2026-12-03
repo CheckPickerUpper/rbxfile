@@ -579,7 +579,8 @@ func (c robloxCodec) Encode(root *rbxfile.Root) (model *formatModel, warn, err e
 					// Set data type to the first valid property.
 					propType = fromValueType(prop.Type())
 					if propType == typeInvalid {
-						warns = chunkWarn(warns, i, instChunk, "unknown type %d for property %s.%s in instance #%d, chunk skipped", byte(prop.Type()), instList[instRef].ClassName, name, instRef)
+						delete(propChunkMap, name)
+						warns = chunkWarn(warns, i, instChunk, "unknown type %d for property %s.%s in instance #%d, chunk skipped", byte(prop.Type()), inst.ClassName, name, ref)
 						continue checkPropType
 					}
 					if c.Mode != Place && propType == typeUniqueId {
@@ -590,7 +591,8 @@ func (c robloxCodec) Encode(root *rbxfile.Root) (model *formatModel, warn, err e
 					if opt, ok := prop.(rbxfile.ValueOptional); ok {
 						optionType = fromValueType(opt.ValueType())
 						if optionType == typeInvalid {
-							warns = chunkWarn(warns, i, instChunk, "unknown type %d for optional in property %s.%s in instance #%d, chunk skipped", byte(opt.ValueType()), instList[instRef].ClassName, name, instRef)
+							delete(propChunkMap, name)
+							warns = chunkWarn(warns, i, instChunk, "unknown type %d for optional in property %s.%s in instance #%d, chunk skipped", byte(opt.ValueType()), inst.ClassName, name, ref)
 							continue checkPropType
 						}
 					}
@@ -607,6 +609,7 @@ func (c robloxCodec) Encode(root *rbxfile.Root) (model *formatModel, warn, err e
 				if propType == typeOptional {
 					if opt, ok := prop.(rbxfile.ValueOptional); ok {
 						if t := fromValueType(opt.ValueType()); t != optionType {
+							delete(propChunkMap, name)
 							warns = chunkWarn(warns, i, instChunk, "mismatched optional types %s and %s for property %s.%s, chunk skipped", t, optionType, instList[instRef].ClassName, name)
 							continue checkPropType
 						}
