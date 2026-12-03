@@ -1,8 +1,11 @@
 package rbxl
 
 import (
+	"cmp"
 	"errors"
 	"io"
+	"slices"
+	"strings"
 
 	"github.com/robloxapi/rbxfile"
 )
@@ -12,31 +15,19 @@ import (
 // columns, the form the file stores them in, and keeps no reference to the
 // subtree's instances, so the caller can drop each subtree once Add returns.
 // Encode then writes the file from the columns. The bytes are the ones
-// Encoder writes for the tree the added subtrees make, when that tree has no
-// reference between subtrees and no property needing a default.
+// Encoder writes for the tree the added subtrees make, when no reference
+// crosses between subtrees and both are given the same defaults.
 type Builder struct {
-	encoder  Encoder
-	defaults map[ClassProperty]rbxfile.Value
-	columns  *columnModel
-}
-
-// ClassProperty names one property of one class.
-type ClassProperty struct {
-	Class    string
-	Property string
+	encoder Encoder
+	columns *columnModel
 }
 
 // NewBuilder returns an empty Builder that writes in the encoder's mode and
-// compression. defaults holds, for each class property, the value written for
-// an instance that lacks the property: an instance added before the
-// property's column existed, or one added without the property. NewBuilder
-// copies defaults.
-func NewBuilder(encoder Encoder, defaults map[ClassProperty]rbxfile.Value) *Builder {
-	copied := make(map[ClassProperty]rbxfile.Value, len(defaults))
-	for key, value := range defaults {
-		copied[key] = value
-	}
-	return &Builder{encoder: encoder, defaults: copied, columns: newColumnModel(encoder.Mode)}
+// compression, and asks encoder.Defaults for the value of each property an
+// instance lacks: one its class gained a column for after the instance was
+// added, or one the instance was added without.
+func NewBuilder(encoder Encoder) *Builder {
+	return &Builder{encoder: encoder, columns: newColumnModel(encoder.Mode)}
 }
 
 // InstanceHandle names the root instance of a subtree a Builder added. Only
@@ -103,38 +94,17 @@ type RefusedProperty struct {
 	Refusal PropertyRefusal
 }
 
-// MissingDefault is a subtree that needs a default for a class property, and
-// the Builder has none.
-type MissingDefault struct {
-	Class    string
-	Property string
+// RefusedDefault is a subtree that needs a default for a class property
+// that the Builder's DefaultSupplier cannot give.
+type RefusedDefault struct {
+	Refusal DefaultRefusal
 }
 
-// UnwritableDefault is a default that cannot be written in its property's
-// column, whose type is Column.
-type UnwritableDefault struct {
-	Class    string
-	Property string
-	Column   rbxfile.Type
-	Default  rbxfile.Value
-}
-
-// DefaultReferencesInstance is a default whose reference points at an
-// instance. A default stands for many instances, so it can only reference
-// nothing.
-type DefaultReferencesInstance struct {
-	Class    string
-	Property string
-	Target   *rbxfile.Instance
-}
-
-func (Added) isAddOutcome()                     {}
-func (UnknownParent) isAddOutcome()             {}
-func (NoSubtree) isAddOutcome()                 {}
-func (RefusedProperty) isAddOutcome()           {}
-func (MissingDefault) isAddOutcome()            {}
-func (UnwritableDefault) isAddOutcome()         {}
-func (DefaultReferencesInstance) isAddOutcome() {}
+func (Added) isAddOutcome()           {}
+func (UnknownParent) isAddOutcome()   {}
+func (NoSubtree) isAddOutcome()       {}
+func (RefusedProperty) isAddOutcome() {}
+func (RefusedDefault) isAddOutcome()  {}
 
 // Add moves subtree's instances and property values into the Builder under
 // parent. A Ref or Content property pointing into the subtree keeps its
@@ -156,34 +126,113 @@ func (builder *Builder) Add(parent Parent, subtree *rbxfile.Instance) AddOutcome
 	if subtree == nil {
 		return NoSubtree{}
 	}
-
-	columns := builder.columns
-	firstReferent := columns.nextReferent()
+	firstReferent := builder.columns.nextReferent()
 	scope := referenceScope{referents: instanceReferents{}}
 	rows := listInstanceRows([]*rbxfile.Instance{subtree}, parentReferent, firstReferent, scope.referents)
+	return addSubtree(builder, rows, firstReferent, &scope)
+}
 
-	var plan plannedSubtree
-	switch planning := planSubtree(builder, rows, firstReferent).(type) {
-	case plannedSubtree:
-		plan = planning
-	case refusedSubtree:
-		return planning.outcome
-	case nil:
-		return NoSubtree{}
-	}
+// classPropertyKey names one property of one class.
+type classPropertyKey struct {
+	class    string
+	property string
+}
 
-	defaultCells := map[ClassProperty]value{}
-	defaultCell := func(key ClassProperty) value {
-		if cell, isEncoded := defaultCells[key]; isEncoded {
-			return cell
+// addedColumn is a column a subtree adds to the Builder.
+type addedColumn struct {
+	key    classPropertyKey
+	column columnType
+}
+
+// addSubtree checks each value of the subtree against its column, and each
+// default the subtree needs, then writes the subtree when every check
+// passed, so a refused subtree leaves the Builder as it was.
+func addSubtree(builder *Builder, rows instanceRows, firstReferent int32, scope *referenceScope) AddOutcome {
+	columns := builder.columns
+	admissions := map[classPropertyKey]columnAdmission{}
+	var addedKeys []classPropertyKey
+	for i, instance := range rows.instances {
+		referent := firstReferent + int32(i)
+		for property, value := range instance.Properties {
+			key := classPropertyKey{class: instance.ClassName, property: property}
+			admission, isSeen := admissions[key]
+			if !isSeen {
+				admission = admissionOfColumn(columns, key)
+				if _, isUntyped := admission.(columnUntyped); isUntyped {
+					addedKeys = append(addedKeys, key)
+				}
+			}
+			admission = admitPropertyValue(admission, columns.mode, key.class, key.property, referent, value)
+			if refused, isRefused := admission.(columnRefused); isRefused {
+				return RefusedProperty{Refusal: refused.refusal}
+			}
+			admissions[key] = admission
 		}
-		cell := encodePropertyCell(builder.defaults[key], &referenceScope{referents: instanceReferents{}}, &columns.sharedStrings)
-		defaultCells[key] = cell
-		return cell
 	}
-	for _, added := range plan.addedColumns {
-		columns.addColumn(added.key.Class, added.key.Property, added.column, func(int) value {
-			return defaultCell(added.key)
+
+	added := make([]addedColumn, 0, len(addedKeys))
+	addedByClass := map[string][]addedColumn{}
+	for _, key := range addedKeys {
+		typed, isTyped := admissions[key].(columnTyped)
+		if !isTyped {
+			continue
+		}
+		column := addedColumn{key: key, column: typed.column}
+		added = append(added, column)
+		addedByClass[key.class] = append(addedByClass[key.class], column)
+	}
+
+	// A default is needed for each instance already in the Builder when its
+	// class gains a column, and for each added instance lacking a property
+	// its class has.
+	needed := neededDefaults{columns: map[classPropertyKey]columnType{}}
+	for _, column := range added {
+		if len(heldClass(columns, column.key.class).referents) > 0 {
+			needed.add(column.key, column.column)
+		}
+	}
+	for _, instance := range rows.instances {
+		for _, column := range heldClass(columns, instance.ClassName).columns {
+			if _, isPresent := instance.Properties[column.property]; !isPresent {
+				needed.add(classPropertyKey{class: instance.ClassName, property: column.property}, column.columnType)
+			}
+		}
+		for _, column := range addedByClass[instance.ClassName] {
+			if _, isPresent := instance.Properties[column.key.property]; !isPresent {
+				needed.add(column.key, column.column)
+			}
+		}
+	}
+	// Sorted, so a subtree needing several defaults it cannot get is refused
+	// for the same one each time, as Encoder is.
+	slices.SortFunc(needed.order, func(left, right classPropertyKey) int {
+		return cmp.Or(strings.Compare(left.class, right.class), strings.Compare(left.property, right.property))
+	})
+	defaults := map[classPropertyKey]rbxfile.Value{}
+	for _, key := range needed.order {
+		switch check := checkDefault(builder.encoder.Defaults, columns.mode, key.class, key.property, needed.columns[key]).(type) {
+		case defaultRefused:
+			return RefusedDefault{Refusal: check.refusal}
+		case defaultUsable:
+			defaults[key] = check.value
+		case nil:
+		}
+	}
+	return writeSubtree(builder, rows, firstReferent, scope, added, defaults)
+}
+
+// writeSubtree writes a checked subtree into the Builder's columns: first
+// the columns it adds, filled with defaults for the instances already held,
+// then its instances, with defaults for the properties each lacks.
+func writeSubtree(builder *Builder, rows instanceRows, firstReferent int32, scope *referenceScope, added []addedColumn, defaults map[classPropertyKey]rbxfile.Value) AddOutcome {
+	columns := builder.columns
+	defaultCells := make(map[classPropertyKey]value, len(defaults))
+	for key, defaultValue := range defaults {
+		defaultCells[key] = encodePropertyCell(defaultValue, &referenceScope{referents: instanceReferents{}}, &columns.sharedStrings)
+	}
+	for _, column := range added {
+		columns.addColumn(column.key.class, column.key.property, column.column, func(int) value {
+			return defaultCells[column.key]
 		}, 0)
 	}
 
@@ -192,10 +241,10 @@ func (builder *Builder) Add(parent Parent, subtree *rbxfile.Instance) AddOutcome
 		columns.appendInstance(instance.ClassName, instance.IsService, rows.parents[i], func(property string, column *propertyColumn) value {
 			value, isPresent := instance.Properties[property]
 			if !isPresent {
-				return defaultCell(ClassProperty{Class: instance.ClassName, Property: property})
+				return defaultCells[classPropertyKey{class: instance.ClassName, property: property}]
 			}
 			before := len(scope.outside)
-			cell := encodePropertyCell(value, &scope, &columns.sharedStrings)
+			cell := encodePropertyCell(value, scope, &columns.sharedStrings)
 			for _, target := range scope.outside[before:] {
 				emptied = append(emptied, EmptiedReference{Instance: instance, Property: property, Target: target})
 			}
@@ -205,132 +254,19 @@ func (builder *Builder) Add(parent Parent, subtree *rbxfile.Instance) AddOutcome
 	return Added{Instance: InstanceHandle{builder: builder, referent: firstReferent}, EmptiedReferences: emptied}
 }
 
-// subtreePlan is what checking a subtree against the Builder found.
-//
-//sumtype:decl
-type subtreePlan interface {
-	isSubtreePlan()
-}
-
-// plannedSubtree is a subtree every value and needed default of which can be
-// written, with the columns it adds.
-type plannedSubtree struct {
-	addedColumns []addedColumn
-}
-
-// refusedSubtree is a subtree the Builder refuses, with the outcome Add
-// returns.
-type refusedSubtree struct {
-	outcome AddOutcome
-}
-
-func (plannedSubtree) isSubtreePlan() {}
-func (refusedSubtree) isSubtreePlan() {}
-
-// addedColumn is a column a subtree adds to the Builder.
-type addedColumn struct {
-	key    ClassProperty
-	column columnType
-}
-
-// planSubtree checks each value of the subtree against its column, and each
-// default the subtree needs, before anything is written.
-func planSubtree(builder *Builder, rows instanceRows, firstReferent int32) subtreePlan {
-	columns := builder.columns
-	admissions := map[ClassProperty]columnAdmission{}
-	var addedKeys []ClassProperty
-	for i, instance := range rows.instances {
-		referent := firstReferent + int32(i)
-		for property, value := range instance.Properties {
-			key := ClassProperty{Class: instance.ClassName, Property: property}
-			admission, isSeen := admissions[key]
-			if !isSeen {
-				admission = admissionOfColumn(columns, key)
-				if _, isUntyped := admission.(columnUntyped); isUntyped {
-					addedKeys = append(addedKeys, key)
-				}
-			}
-			admission = admitPropertyValue(admission, columns.mode, key.Class, key.Property, referent, value)
-			if refused, isRefused := admission.(columnRefused); isRefused {
-				return refusedSubtree{outcome: RefusedProperty{Refusal: refused.refusal}}
-			}
-			admissions[key] = admission
-		}
-	}
-
-	plan := plannedSubtree{addedColumns: make([]addedColumn, 0, len(addedKeys))}
-	addedByClass := map[string][]addedColumn{}
-	for _, key := range addedKeys {
-		typed, isTyped := admissions[key].(columnTyped)
-		if !isTyped {
-			continue
-		}
-		added := addedColumn{key: key, column: typed.column}
-		plan.addedColumns = append(plan.addedColumns, added)
-		addedByClass[key.Class] = append(addedByClass[key.Class], added)
-	}
-
-	// A default is needed for each instance already in the Builder when its
-	// class gains a column, and for each added instance lacking a property
-	// its class has.
-	needed := neededDefaults{columns: map[ClassProperty]columnType{}}
-	for _, added := range plan.addedColumns {
-		if len(heldClass(columns, added.key.Class).referents) > 0 {
-			needed.add(added.key, added.column)
-		}
-	}
-	for _, instance := range rows.instances {
-		for _, column := range heldClass(columns, instance.ClassName).columns {
-			if _, isPresent := instance.Properties[column.property]; !isPresent {
-				needed.add(ClassProperty{Class: instance.ClassName, Property: column.property}, column.columnType)
-			}
-		}
-		for _, added := range addedByClass[instance.ClassName] {
-			if _, isPresent := instance.Properties[added.key.Property]; !isPresent {
-				needed.add(added.key, added.column)
-			}
-		}
-	}
-	for _, key := range needed.order {
-		if refusal, isRefused := checkDefault(builder, key, needed.columns[key]).(refusedSubtree); isRefused {
-			return refusal
-		}
-	}
-	return plan
-}
-
 // neededDefaults lists the class properties that need a default, each once,
 // in the order they were found.
 type neededDefaults struct {
-	columns map[ClassProperty]columnType
-	order   []ClassProperty
+	columns map[classPropertyKey]columnType
+	order   []classPropertyKey
 }
 
-func (needed *neededDefaults) add(key ClassProperty, column columnType) {
+func (needed *neededDefaults) add(key classPropertyKey, column columnType) {
 	if _, isListed := needed.columns[key]; isListed {
 		return
 	}
 	needed.columns[key] = column
 	needed.order = append(needed.order, key)
-}
-
-// checkDefault checks that the Builder has a default for key that can be
-// written in its column.
-func checkDefault(builder *Builder, key ClassProperty, column columnType) subtreePlan {
-	defaultValue, hasDefault := builder.defaults[key]
-	if !hasDefault {
-		return refusedSubtree{outcome: MissingDefault{Class: key.Class, Property: key.Property}}
-	}
-	admission := admitPropertyValue(columnTyped{column: column}, builder.columns.mode, key.Class, key.Property, nilInstance, defaultValue)
-	if _, isRefused := admission.(columnRefused); isRefused {
-		return refusedSubtree{outcome: UnwritableDefault{Class: key.Class, Property: key.Property, Column: column.firstType, Default: defaultValue}}
-	}
-	probe := referenceScope{referents: instanceReferents{}}
-	encodePropertyCell(defaultValue, &probe, &sharedStringTable{indexes: map[[16]byte]valueSharedString{}})
-	if len(probe.outside) > 0 {
-		return refusedSubtree{outcome: DefaultReferencesInstance{Class: key.Class, Property: key.Property, Target: probe.outside[0]}}
-	}
-	return plannedSubtree{}
 }
 
 // heldClass is the columns the Builder holds for a class: none when it holds
@@ -346,8 +282,8 @@ func heldClass(columns *columnModel, className string) classColumns {
 
 // admissionOfColumn is what the Builder's column for key says of the
 // property's type: typed when the column exists, untyped otherwise.
-func admissionOfColumn(columns *columnModel, key ClassProperty) columnAdmission {
-	column, hasColumn := heldClass(columns, key.Class).properties[key.Property]
+func admissionOfColumn(columns *columnModel, key classPropertyKey) columnAdmission {
+	column, hasColumn := heldClass(columns, key.class).properties[key.property]
 	if !hasColumn {
 		return columnUntyped{}
 	}

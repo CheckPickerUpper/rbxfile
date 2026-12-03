@@ -11,7 +11,8 @@ import (
 // robloxCodec implements Decoder and Encoder to emulate Roblox's internal
 // codec as closely as possible.
 type robloxCodec struct {
-	Mode Mode
+	Mode     Mode
+	Defaults DefaultSupplier
 }
 
 // Reference value indicating a nil instance.
@@ -466,8 +467,9 @@ func decodeValue(val value) rbxfile.Value {
 // Encode lays out a whole tree as a format model through the same column
 // model a Builder fills. A property that cannot be written as one column is
 // left out with a SkippedProperty warning. An instance missing a property its
-// class has is written with the type's zero value, and a reference to an
-// instance outside the tree is written as an empty reference.
+// class has is written with the default c.Defaults gives, and Encode refuses
+// with a DefaultRefusal when there is none that can be written. A reference
+// to an instance outside the tree is written as an empty reference.
 func (c robloxCodec) Encode(root *rbxfile.Root) (model *formatModel, warn, err error) {
 	if root == nil {
 		return nil, nil, errors.New("Root is nil")
@@ -494,28 +496,46 @@ func (c robloxCodec) Encode(root *rbxfile.Root) (model *formatModel, warn, err e
 	slices.Sort(classNames)
 	for classIndex, className := range classNames {
 		referents := columns.classes[className].referents
-		admissions := map[string]columnAdmission{}
+		properties := map[string]*classProperty{}
 		for _, referent := range referents {
 			for property, value := range rows.instances[referent].Properties {
-				admission, isSeen := admissions[property]
+				held, isSeen := properties[property]
 				if !isSeen {
-					admission = columnUntyped{}
+					held = &classProperty{admission: columnUntyped{}}
+					properties[property] = held
 				}
-				admitted := admitPropertyValue(admission, c.Mode, className, property, referent, value)
+				held.holders++
+				admitted := admitPropertyValue(held.admission, c.Mode, className, property, referent, value)
 				// An admission changes only from unseen to typed and from
 				// typed to refused, so only those are written back.
 				if _, isRefused := admitted.(columnRefused); !isSeen || isRefused {
-					admissions[property] = admitted
+					held.admission = admitted
 				}
 			}
 		}
-		for property, admission := range admissions {
-			switch admission := admission.(type) {
+		propertyNames := make([]string, 0, len(properties))
+		for property := range properties {
+			propertyNames = append(propertyNames, property)
+		}
+		slices.Sort(propertyNames)
+		for _, property := range propertyNames {
+			held := properties[property]
+			switch admission := held.admission.(type) {
 			case columnTyped:
+				var missingCell value
+				if held.holders < len(referents) {
+					switch check := checkDefault(c.Defaults, c.Mode, className, property, admission.column).(type) {
+					case defaultRefused:
+						return nil, warns.Return(), check.refusal
+					case defaultUsable:
+						missingCell = encodePropertyCell(check.value, &scope, &columns.sharedStrings)
+					case nil:
+					}
+				}
 				columns.addColumn(className, property, admission.column, func(row int) value {
 					value, isPresent := rows.instances[referents[row]].Properties[property]
 					if !isPresent {
-						return newValue(admission.column.format)
+						return missingCell
 					}
 					return encodePropertyCell(value, &scope, &columns.sharedStrings)
 				}, len(referents))
@@ -528,6 +548,13 @@ func (c robloxCodec) Encode(root *rbxfile.Root) (model *formatModel, warn, err e
 	}
 
 	return formatModelFromColumns(columns, root.Metadata), warns.Return(), nil
+}
+
+// classProperty is what the values of one property of a class read so far
+// say: its column admission, and how many instances hold it.
+type classProperty struct {
+	admission columnAdmission
+	holders   int
 }
 
 // encodeValue converts a rbxfile.Value to a Value. Returns nil if the value

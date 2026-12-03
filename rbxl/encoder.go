@@ -17,6 +17,13 @@ type Encoder struct {
 	// Uncompressed sets whether compression is forcibly disabled for all
 	// chunks.
 	Uncompressed bool
+
+	// Defaults gives the value written for an instance that lacks a property
+	// other instances of its class hold. Encode refuses with a
+	// DefaultRefusal as the cause of its error when it gives none, so a tree
+	// in which every instance holds every property of its class needs no
+	// Defaults.
+	Defaults DefaultSupplier
 }
 
 // Encode formats root according to the rbxl format, and writers it to w.
@@ -25,7 +32,7 @@ func (e Encoder) Encode(w io.Writer, root *rbxfile.Root) (warn, err error) {
 		return nil, errors.New("nil writer")
 	}
 
-	codec := robloxCodec{Mode: e.Mode}
+	codec := robloxCodec{Mode: e.Mode, Defaults: e.Defaults}
 	f, ws, err := codec.Encode(root)
 	warn = errors.Union(warn, ws)
 	if err != nil {
