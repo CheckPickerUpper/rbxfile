@@ -820,7 +820,7 @@ func (c sortMetaData) Len() int {
 	return len(c)
 }
 func (c sortMetaData) Less(i, j int) bool {
-	return c[i][0] < c[j][1]
+	return c[i][0] < c[j][0]
 }
 func (c sortMetaData) Swap(i, j int) {
 	c[i], c[j] = c[j], c[i]
