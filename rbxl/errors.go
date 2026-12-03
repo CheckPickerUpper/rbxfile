@@ -168,6 +168,7 @@ type PropertyRefusal interface {
 	isPropertyRefusal()
 }
 
+func (NilPropertyValue) isPropertyRefusal()        {}
 func (UnknownPropertyType) isPropertyRefusal()     {}
 func (NonCFrameOptional) isPropertyRefusal()       {}
 func (UniqueIdOutsidePlace) isPropertyRefusal()    {}
@@ -185,6 +186,19 @@ func (err SkippedProperty) Error() string {
 
 func (err SkippedProperty) Unwrap() error {
 	return err.Refusal
+}
+
+// NilPropertyValue is a property that cannot be written because an instance
+// holds it with a nil value.
+type NilPropertyValue struct {
+	Class    string
+	Property string
+	// Instance is the referent of the instance holding the nil value.
+	Instance int32
+}
+
+func (err NilPropertyValue) Error() string {
+	return fmt.Sprintf("nil value for property %s.%s in instance #%d", err.Class, err.Property, err.Instance)
 }
 
 // UnknownPropertyType is a property that cannot be written because a value

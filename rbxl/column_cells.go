@@ -45,6 +45,10 @@ func (columnRefused) isColumnAdmission() {}
 // admitPropertyValue reads one more value of a property, held by the instance
 // with the given referent, into what is known of the property's column.
 func admitPropertyValue(admission columnAdmission, mode Mode, class, property string, instance int32, value rbxfile.Value) columnAdmission {
+	switch value.(type) {
+	case nil:
+		return columnRefused{refusal: NilPropertyValue{Class: class, Property: property, Instance: instance}}
+	}
 	format := fromValueType(value.Type())
 	switch current := admission.(type) {
 	case columnRefused:
