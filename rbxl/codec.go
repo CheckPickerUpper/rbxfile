@@ -36,6 +36,18 @@ func (err errBounds) Error() string {
 	return fmt.Sprintf("%s %d out of bounds [0,%d]", err.Kind, err.Index, err.Bounds)
 }
 
+// countPropertiesPerClass returns how many property chunks name each class
+// ID. A class with no property chunk is absent and reads as zero.
+func countPropertiesPerClass(chunks []chunk) map[int32]int {
+	counts := map[int32]int{}
+	for _, modelChunk := range chunks {
+		if property, isProperty := modelChunk.(*chunkProperty); isProperty {
+			counts[property.ClassID]++
+		}
+	}
+	return counts
+}
+
 func (c robloxCodec) Decode(model *formatModel) (root *rbxfile.Root, warn, err error) {
 	if model == nil {
 		panic("formatModel is nil")
@@ -48,6 +60,10 @@ func (c robloxCodec) Decode(model *formatModel) (root *rbxfile.Root, warn, err e
 	instLookup[nilInstance] = nil
 
 	var sharedStrings []sharedString
+
+	// Instance chunks come before the property chunks that fill them, so the
+	// counts are taken first to size each instance's property map once.
+	propertyCounts := countPropertiesPerClass(model.Chunks)
 
 loop:
 	for ic, chunk := range model.Chunks {
@@ -68,7 +84,7 @@ loop:
 				}
 				// No error if InstanceCount > actual count.
 
-				inst := rbxfile.NewInstance(chunk.ClassName)
+				inst := rbxfile.NewInstance(chunk.ClassName, propertyCounts[chunk.ClassID])
 				if _, ok := instLookup[ref]; ok {
 					return nil, warns.Return(), chunkError(ic, chunk, fmt.Errorf("duplicate instance id: %d", ref))
 				}

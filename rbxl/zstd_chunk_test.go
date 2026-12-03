@@ -38,7 +38,7 @@ func decodeModel(t *testing.T, file []byte) *rbxfile.Root {
 
 // newInstanceWithProperty returns an instance of the class with one property.
 func newInstanceWithProperty(className, property string, value rbxfile.Value) *rbxfile.Instance {
-	inst := rbxfile.NewInstance(className)
+	inst := rbxfile.NewInstance(className, 0)
 	inst.Properties[property] = value
 	return inst
 }

@@ -133,7 +133,7 @@ func (dec *rdecoder) getItems(parent *rbxfile.Instance, tags []*documentTag) (in
 				continue
 			}
 
-			instance := rbxfile.NewInstance(className)
+			instance := rbxfile.NewInstance(className, 0)
 			referent, ok := tag.AttrValue("referent")
 			if ok && len(referent) > 0 {
 				instance.Reference = referent

@@ -29,14 +29,13 @@ type Root []primary
 
 // build recursively resolves instance declarations.
 func build(dinst instance, refs rbxfile.References, props map[*rbxfile.Instance][]property) *rbxfile.Instance {
-	inst := rbxfile.NewInstance(dinst.className)
+	inst := rbxfile.NewInstance(dinst.className, len(dinst.properties))
 
 	if dinst.reference != "" {
 		refs[dinst.reference] = inst
 		inst.Reference = dinst.reference
 	}
 
-	inst.Properties = make(map[string]rbxfile.Value, len(dinst.properties))
 	props[inst] = dinst.properties
 
 	inst.Children = make([]*rbxfile.Instance, len(dinst.children))
@@ -122,7 +121,7 @@ func (instance) element() {}
 // descendants, and property values, setting up the instance hierarchy, and
 // resolving references.
 func (dinst instance) Declare() *rbxfile.Instance {
-	inst := rbxfile.NewInstance(dinst.className)
+	inst := rbxfile.NewInstance(dinst.className, len(dinst.properties))
 
 	refs := rbxfile.References{}
 	props := map[*rbxfile.Instance][]property{}
@@ -132,7 +131,6 @@ func (dinst instance) Declare() *rbxfile.Instance {
 		inst.Reference = dinst.reference
 	}
 
-	inst.Properties = make(map[string]rbxfile.Value, len(dinst.properties))
 	props[inst] = dinst.properties
 
 	inst.Children = make([]*rbxfile.Instance, len(dinst.children))

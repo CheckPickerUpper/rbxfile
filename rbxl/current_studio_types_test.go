@@ -34,7 +34,7 @@ func TestSecurityCapabilitiesSurviveEncodeAndDecode(t *testing.T) {
 func TestContentSourcesSurviveEncodeAndDecode(t *testing.T) {
 	// Each kind of source is followed by a different kind, so that a URI or
 	// object given to the wrong instance is noticed.
-	image := rbxfile.NewInstance("EditableImage")
+	image := rbxfile.NewInstance("EditableImage", 0)
 	want := []rbxfile.ValueContentSource{
 		{SourceType: rbxfile.ContentSourceURI, URI: "rbxassetid://1"},
 		{SourceType: rbxfile.ContentSourceNone},

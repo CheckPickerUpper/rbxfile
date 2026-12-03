@@ -88,14 +88,14 @@ type Instance struct {
 	Children []*Instance
 }
 
-// NewInstance creates a new Instance of a given class, and an optional
-// parent.
-func NewInstance(className string) *Instance {
-	inst := &Instance{
+// NewInstance creates a new Instance of a given class. Its Properties map is
+// made with room for propertyCapacity properties, so a caller that knows how
+// many it will set avoids growing the map as they are added.
+func NewInstance(className string, propertyCapacity int) *Instance {
+	return &Instance{
 		ClassName:  className,
-		Properties: make(map[string]Value, 0),
+		Properties: make(map[string]Value, propertyCapacity),
 	}
-	return inst
 }
 
 // copy returns a deep copy of the instance while managing references.

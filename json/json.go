@@ -190,11 +190,11 @@ func InstanceFromJSONInterface(iinst interface{}, refs rbxfile.References, propR
 	var ref string
 	indexJSON(iinst, "reference", &ref)
 	if rbxfile.IsEmptyReference(ref) {
-		inst = rbxfile.NewInstance("")
+		inst = rbxfile.NewInstance("", 0)
 	} else {
 		var exists bool
 		if inst, exists = refs[ref]; !exists {
-			inst = rbxfile.NewInstance("")
+			inst = rbxfile.NewInstance("", 0)
 			inst.Reference = ref
 			refs[ref] = inst
 		}

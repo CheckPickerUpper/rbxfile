@@ -9,8 +9,8 @@ import (
 )
 
 func TestSecurityCapabilitiesAndContentSourcesSurviveEncodeAndDecode(t *testing.T) {
-	image := rbxfile.NewInstance("EditableImage")
-	label := rbxfile.NewInstance("ImageLabel")
+	image := rbxfile.NewInstance("EditableImage", 0)
+	label := rbxfile.NewInstance("ImageLabel", 0)
 	label.Properties["Capabilities"] = rbxfile.ValueSecurityCapabilities(1<<63 | 5)
 	label.Properties["ImageContent"] = rbxfile.ValueContentSource{
 		SourceType: rbxfile.ContentSourceURI,
@@ -73,7 +73,7 @@ func TestPhysicalPropertiesKeepAcousticAbsorptionThroughEncodeAndDecode(t *testi
 		ElasticityWeight:   1.25,
 		AcousticAbsorption: 0.5,
 	}
-	part := rbxfile.NewInstance("Part")
+	part := rbxfile.NewInstance("Part", 0)
 	part.Properties["CustomPhysicalProperties"] = want
 
 	var buf bytes.Buffer
