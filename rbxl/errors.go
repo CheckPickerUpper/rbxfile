@@ -229,6 +229,20 @@ func (err MismatchedPropertyTypes) Error() string {
 	return fmt.Sprintf("mismatched types %s and %s for property %s.%s in instances #%d and #%d", err.Found, err.Expected, err.Class, err.Property, err.FoundInstance, err.ExpectedInstance)
 }
 
+// UnexpectedArrayType is an array inside a value array whose type ID is not
+// the one its container holds, such as an optional's inner array that is not
+// CFrame.
+type UnexpectedArrayType struct {
+	// Expected is the type ID the container holds, and Read is the one the
+	// data has.
+	Expected byte
+	Read     byte
+}
+
+func (err UnexpectedArrayType) Error() string {
+	return fmt.Sprintf("expected type %d, got %d", err.Expected, err.Read)
+}
+
 // ChunkError indicates an error that occurred within a chunk.
 type ChunkError struct {
 	// Index is the position of the chunk within the file.

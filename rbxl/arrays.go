@@ -194,7 +194,7 @@ func expectArrayFromBytes(b []byte, a array) (n int, err error) {
 	b = b[n:]
 
 	if t != a.Type() {
-		return n, fmt.Errorf("expected type %d, got %d", a.Type(), t)
+		return n, UnexpectedArrayType{Expected: byte(a.Type()), Read: byte(t)}
 	}
 
 	nn, err := arrayFromBytes(b, a)
@@ -317,7 +317,7 @@ func newArray(t typeID, n int) array {
 		return make(arraySharedString, n)
 	case typeOptional:
 		return &arrayOptional{
-			Values:  nil,
+			Values:  make(arrayCFrame, n),
 			Present: make(arrayBool, n),
 		}
 	case typeUniqueId:
@@ -1396,8 +1396,11 @@ func (a arraySharedString) Interleaved() {}
 
 ////////////////////////////////////////////////////////////////////////////////
 
+// arrayOptional is an OptionalCoordinateFrame array (type 0x1E): CFrame
+// values, each with a flag saying whether it is present. The format defines
+// no other optional type, so the inner type is part of the array's type.
 type arrayOptional struct {
-	Values  array
+	Values  arrayCFrame
 	Present arrayBool
 }
 
@@ -1406,16 +1409,10 @@ func (arrayOptional) Type() typeID {
 }
 
 func (a arrayOptional) Len() int {
-	if a.Values == nil {
-		return 0
-	}
-	return a.Values.Len()
+	return len(a.Values)
 }
 
 func (a arrayOptional) Get(i int) value {
-	if a.Values == nil {
-		panic("nil value array")
-	}
 	if !a.Present[i] {
 		return nil
 	}
@@ -1423,12 +1420,9 @@ func (a arrayOptional) Get(i int) value {
 }
 
 func (a arrayOptional) Set(i int, v value) {
-	if a.Values == nil {
-		panic("nil value array")
-	}
 	switch v := v.(type) {
 	case nil:
-		a.Values.Set(i, newValue(a.Values.Type()))
+		a.Values.Set(i, newValue(typeCFrame))
 		a.Present[i] = false
 	default:
 		a.Values.Set(i, v)
@@ -1437,16 +1431,10 @@ func (a arrayOptional) Set(i int, v value) {
 }
 
 func (a arrayOptional) BytesLen() int {
-	if a.Values == nil {
-		return 0
-	}
 	return zb + a.Values.BytesLen() + zb + a.Present.BytesLen()
 }
 
 func (a arrayOptional) Bytes(b []byte) []byte {
-	if a.Values == nil {
-		return b
-	}
 	b, _ = typeArrayToBytes(b, a.Values)
 	b, _ = typeArrayToBytes(b, a.Present)
 	return b
@@ -1455,12 +1443,12 @@ func (a arrayOptional) Bytes(b []byte) []byte {
 func (a *arrayOptional) FromBytes(b []byte) (n int, err error) {
 	var nn int
 
-	a.Values, nn, err = typeArrayFromBytes(b, len(a.Present))
+	nn, err = expectArrayFromBytes(b, a.Values)
 	if err != nil {
 		return n, err
 	}
 	n += nn
-	b = b[n:]
+	b = b[nn:]
 
 	nn, err = expectArrayFromBytes(b, a.Present)
 	if err != nil {
@@ -1472,10 +1460,6 @@ func (a *arrayOptional) FromBytes(b []byte) (n int, err error) {
 }
 
 func (a arrayOptional) Dump(w *bufio.Writer, indent int) {
-	if a.Values == nil {
-		w.WriteString("none")
-		return
-	}
 	t := a.Values.Type()
 	fmt.Fprintf(w, "((type:%d) %s) {", t, t.String())
 	length := a.Values.Len()

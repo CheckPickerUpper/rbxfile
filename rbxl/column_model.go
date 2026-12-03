@@ -95,7 +95,7 @@ func (model *columnModel) appendInstance(className string, isService bool, paren
 
 func newColumnCells(format typeID) array {
 	if format == typeOptional {
-		return &arrayOptional{Values: newArray(typeCFrame, 0), Present: arrayBool{}}
+		return &arrayOptional{Values: arrayCFrame{}, Present: arrayBool{}}
 	}
 	return newArray(format, 0)
 }
@@ -122,8 +122,8 @@ func columnCells(column *propertyColumn) array {
 func resizeColumnCells(cells array, length int) array {
 	if optional, isOptional := cells.(*arrayOptional); isOptional {
 		return &arrayOptional{
-			Values:  resizeColumnCells(optional.Values, length),
-			Present: resizeColumnCells(optional.Present, length).(arrayBool),
+			Values:  resizeSlice(optional.Values, length),
+			Present: resizeSlice(optional.Present, length),
 		}
 	}
 	slice := reflect.ValueOf(cells)
@@ -133,6 +133,18 @@ func resizeColumnCells(cells array, length int) array {
 	resized := reflect.MakeSlice(slice.Type(), length, length)
 	reflect.Copy(resized, slice)
 	return resized.Interface().(array)
+}
+
+// resizeSlice returns a slice of the given length holding elements' leading
+// elements: a view of elements when it is long enough, else a copy with zero
+// elements after them.
+func resizeSlice[S ~[]E, E any](elements S, length int) S {
+	if length <= len(elements) {
+		return elements[:length]
+	}
+	resized := make(S, length)
+	copy(resized, elements)
+	return resized
 }
 
 // instanceRows lists a tree's instances in referent order, with each
