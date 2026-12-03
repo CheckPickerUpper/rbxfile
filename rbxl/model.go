@@ -660,11 +660,6 @@ type chunkProperty struct {
 	// array corresponds to the property of an instance in the specified
 	// group.
 	Properties array
-
-	// class is the instance chunk ClassID named when Decode read this
-	// chunk. Decode refuses a chunk whose ClassID names none, so every
-	// decoded property chunk has one.
-	class *chunkInstance
 }
 
 func (chunkProperty) Signature() sig {
@@ -682,7 +677,6 @@ func (c *chunkProperty) Decode(r io.Reader, groupLookup map[int32]*chunkInstance
 		fr.Add(0, UnknownPropertyClass{ClassID: c.ClassID})
 		return fr.End()
 	}
-	c.class = inst
 
 	if readString(fr, &c.PropertyName) {
 		return fr.End()

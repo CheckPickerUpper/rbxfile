@@ -108,7 +108,10 @@ loop:
 			}
 			// No error if TypeCount > actual count.
 
-			instChunk := chunk.class
+			// The decoder only keeps a property chunk whose ClassID its
+			// groupLookup held when the chunk was read, and an instance
+			// chunk is never removed from groupLookup, so this finds it.
+			instChunk := model.groupLookup[chunk.ClassID]
 
 			if chunk.Properties == nil {
 				warns = warnOmission(warns, ic, chunk, PropertyWithoutValues{Class: instChunk.ClassName, Property: chunk.PropertyName})
