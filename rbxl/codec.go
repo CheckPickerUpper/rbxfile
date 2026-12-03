@@ -3,11 +3,9 @@ package rbxl
 import (
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/robloxapi/rbxfile"
 	"github.com/robloxapi/rbxfile/errors"
-	"golang.org/x/crypto/blake2b"
 )
 
 // robloxCodec implements Decoder and Encoder to emulate Roblox's internal
@@ -24,11 +22,7 @@ func chunkError(i int, c chunk, err error) error {
 }
 
 func chunkWarn(errs errors.Errors, i int, c chunk, format string, v ...interface{}) errors.Errors {
-	return chunkWarnCause(errs, i, c, fmt.Errorf(format, v...))
-}
-
-func chunkWarnCause(errs errors.Errors, i int, c chunk, cause error) errors.Errors {
-	return append(errs, ChunkError{Index: i, Sig: c.Signature(), Cause: cause})
+	return append(errs, ChunkError{Index: i, Sig: c.Signature(), Cause: fmt.Errorf(format, v...)})
 }
 
 type errBounds struct {
@@ -460,335 +454,71 @@ func decodeValue(val value) rbxfile.Value {
 	}
 }
 
-type sharedEntry struct {
-	index int
-	value sharedString
-}
-
-type sharedMap map[[16]byte]sharedEntry
-
+// Encode lays out a whole tree as a format model through the same column
+// model a Builder fills. A property that cannot be written as one column is
+// left out with a SkippedProperty warning. An instance missing a property its
+// class has is written with the type's zero value, and a reference to an
+// instance outside the tree is written as an empty reference.
 func (c robloxCodec) Encode(root *rbxfile.Root) (model *formatModel, warn, err error) {
 	if root == nil {
 		return nil, nil, errors.New("Root is nil")
 	}
-
-	model = new(formatModel)
 	var warns errors.Errors
-
-	// A list of instances in the tree. The index serves as the instance's
-	// reference number.
-	instList := make([]*rbxfile.Instance, 0)
-
-	// A map used to ensure that an instance is counted only once. Also used
-	// to link valueReferences.
-	refs := map[*rbxfile.Instance]int{
-		nil: nilInstance,
-	}
-
-	// Set of shared strings mapped to indexes.
-	sharedStrings := sharedMap{}
-
-	// Recursively finds and adds instances.
-	var addInstance func(inst *rbxfile.Instance)
-	addInstance = func(inst *rbxfile.Instance) {
-		if _, ok := refs[inst]; ok {
-			// Ignore the instance if it has already been read.
-			return
-		}
-
-		// Reference number should match position in list.
-		refs[inst] = len(instList)
-		instList = append(instList, inst)
-
-		for _, child := range inst.Children {
-			addInstance(child)
-		}
-	}
 
 	// For RBXL, each instance in the Root is an instance in the DataModel.
 	// For RBXM, each instance in the Root is an instance in the selection.
-	for _, inst := range root.Instances {
-		addInstance(inst)
+	columns := newColumnModel(c.Mode)
+	scope := referenceScope{referents: instanceReferents{}}
+	rows := listInstanceRows(root.Instances, nilInstance, columns.nextReferent(), scope.referents)
+
+	// Every instance is appended before any column exists, so each column is
+	// then filled in one pass over its class. The decoder allocates values
+	// one property chunk at a time, so this reads them in the order they sit
+	// in memory.
+	for referent, instance := range rows.instances {
+		columns.appendInstance(instance.ClassName, instance.IsService, rows.parents[referent], nil)
 	}
-
-	// Group instances of the same ClassName into single chunks.
-	instChunkMap := map[string]*chunkInstance{}
-	for ref, inst := range instList {
-
-		chunk, ok := instChunkMap[inst.ClassName]
-		if !ok {
-			chunk = &chunkInstance{
-				compressed:  true,
-				ClassName:   inst.ClassName,
-				InstanceIDs: []int32{},
-			}
-			instChunkMap[inst.ClassName] = chunk
-		}
-
-		chunk.InstanceIDs = append(chunk.InstanceIDs, int32(ref))
-
-		if c.Mode == Place && inst.IsService {
-			chunk.IsService = true
-			chunk.GetService = append(chunk.GetService, 1)
-		} else {
-			chunk.GetService = append(chunk.GetService, 0)
-		}
+	classNames := make([]string, 0, len(columns.classes))
+	for className := range columns.classes {
+		classNames = append(classNames, className)
 	}
-
-	// Sort chunks by ClassName.
-	instChunkList := make([]*chunkInstance, 0, len(instChunkMap))
-	for _, chunk := range instChunkMap {
-		instChunkList = append(instChunkList, chunk)
-	}
-	slices.SortFunc(instChunkList, func(left, right *chunkInstance) int {
-		return strings.Compare(left.ClassName, right.ClassName)
-	})
-
-	// Make property chunks.
-	propChunkList := []*chunkProperty{}
-	for i, instChunk := range instChunkList {
-		instChunk.ClassID = int32(i)
-
-		propChunkMap := map[string]*chunkProperty{}
-		// Populate propChunkMap.
-		for _, ref := range instChunk.InstanceIDs {
-			for name := range instList[ref].Properties {
-				if _, ok := propChunkMap[name]; ok {
-					// A chunk of the property name already exists.
-					continue
+	slices.Sort(classNames)
+	for classIndex, className := range classNames {
+		referents := columns.classes[className].referents
+		admissions := map[string]columnAdmission{}
+		for _, referent := range referents {
+			for property, value := range rows.instances[referent].Properties {
+				admission, isSeen := admissions[property]
+				if !isSeen {
+					admission = columnUntyped{}
 				}
-				propChunkMap[name] = &chunkProperty{
-					compressed:   true,
-					ClassID:      instChunk.ClassID,
-					PropertyName: name,
+				admitted := admitPropertyValue(admission, c.Mode, className, property, referent, value)
+				// An admission changes only from unseen to typed and from
+				// typed to refused, so only those are written back.
+				if _, isRefused := admitted.(columnRefused); !isSeen || isRefused {
+					admissions[property] = admitted
 				}
 			}
 		}
-
-		// Check to see if all existing properties types match.
-	checkPropType:
-		for name, propChunk := range propChunkMap {
-			expectedInstance := int32(nilInstance)
-			var expectedType rbxfile.Type
-			propType := typeInvalid
-			for _, ref := range instChunk.InstanceIDs {
-				inst := instList[ref]
-				prop, ok := inst.Properties[name]
-				if !ok {
-					continue
-				}
-				if propType == typeInvalid {
-					// Set data type to the first valid property.
-					propType = fromValueType(prop.Type())
-					if propType == typeInvalid {
-						delete(propChunkMap, name)
-						warns = chunkWarnCause(warns, i, instChunk, UnknownPropertyType{Class: inst.ClassName, Property: name, Instance: ref, Type: prop.Type()})
-						continue checkPropType
+		for property, admission := range admissions {
+			switch admission := admission.(type) {
+			case columnTyped:
+				columns.addColumn(className, property, admission.column, func(row int) value {
+					value, isPresent := rows.instances[referents[row]].Properties[property]
+					if !isPresent {
+						return newValue(admission.column.format)
 					}
-					if c.Mode != Place && propType == typeUniqueId {
-						// UniqueId type only present in place format.
-						delete(propChunkMap, name)
-						warns = chunkWarnCause(warns, i, instChunk, UniqueIdOutsidePlace{Class: inst.ClassName, Property: name, Instance: ref})
-						continue checkPropType
-					}
-					expectedInstance = ref
-					expectedType = prop.Type()
-				} else if t := fromValueType(prop.Type()); t != propType {
-					// If at least one property type does not match with the
-					// rest, then stop.
-					delete(propChunkMap, name)
-					warns = chunkWarnCause(warns, i, instChunk, MismatchedPropertyTypes{
-						Class:            inst.ClassName,
-						Property:         name,
-						ExpectedInstance: expectedInstance,
-						Expected:         expectedType,
-						FoundInstance:    ref,
-						Found:            prop.Type(),
-					})
-					continue checkPropType
-				}
-				// Type 0x1E is OptionalCoordinateFrame: its inner array is
-				// always CFrame, and readers refuse any other inner type ID.
-				if opt, ok := prop.(rbxfile.ValueOptional); ok && fromValueType(opt.ValueType()) != typeCFrame {
-					delete(propChunkMap, name)
-					warns = chunkWarnCause(warns, i, instChunk, NonCFrameOptional{Class: inst.ClassName, Property: name, Instance: ref, Type: opt.ValueType()})
-					continue checkPropType
-				}
-			}
-			// Because propChunkMap was populated from InstanceIDs, propType
-			// should always be a valid value by this point.
-			if propType == typeOptional {
-				propChunk.Properties = &arrayOptional{
-					Values:  newArray(typeCFrame, len(instChunk.InstanceIDs)),
-					Present: make(arrayBool, len(instChunk.InstanceIDs)),
-				}
-			} else {
-				propChunk.Properties = newArray(propType, len(instChunk.InstanceIDs))
+					return encodePropertyCell(value, &scope, &columns.sharedStrings)
+				}, len(referents))
+			case columnRefused:
+				warns = append(warns, ChunkError{Index: classIndex, Sig: sigINST, Cause: SkippedProperty{Refusal: admission.refusal}})
+			case columnUntyped:
+			case nil:
 			}
 		}
-
-		// Sort the chunks by PropertyName.
-		propChunks := make([]*chunkProperty, 0, len(propChunkMap))
-		for _, chunk := range propChunkMap {
-			propChunks = append(propChunks, chunk)
-		}
-		slices.SortFunc(propChunks, func(left, right *chunkProperty) int {
-			return strings.Compare(left.PropertyName, right.PropertyName)
-		})
-
-		// Set the values for each property chunk.
-		for _, propChunk := range propChunks {
-			for i, ref := range instChunk.InstanceIDs {
-				inst := instList[ref]
-
-				var bvalue value
-				if value, ok := inst.Properties[propChunk.PropertyName]; ok {
-					switch value := value.(type) {
-					case rbxfile.ValueReference:
-						// Convert an instance reference to a reference number.
-						ref, ok := refs[value.Instance]
-						if !ok {
-							// References that map to some instance not under the
-							// Root should be nil.
-							ref = nilInstance
-						}
-
-						v := int32(ref)
-						bvalue = (*valueReference)(&v)
-					case rbxfile.ValueSharedString:
-						// TODO: verify that strings are compared by hash.
-						sum := blake2b.Sum256([]byte(value))
-						var hash [16]byte
-						copy(hash[:], sum[:])
-						entry, ok := sharedStrings[hash]
-						if !ok {
-							entry.index = len(sharedStrings)
-							// No longer used; Roblox encodes with zeros.
-							entry.value.Hash = [16]byte{}
-							entry.value.Value = []byte(value)
-							sharedStrings[hash] = entry
-						}
-						index := uint32(entry.index)
-						bvalue = (*valueSharedString)(&index)
-					case rbxfile.ValueContentSource:
-						content := encodeValue(value).(*valueContentSource)
-						if value.SourceType == rbxfile.ContentSourceObject {
-							// Convert an instance reference to a reference
-							// number, as with ValueReference.
-							ref, ok := refs[value.Object]
-							if !ok {
-								ref = nilInstance
-							}
-							content.Object = valueReference(ref)
-						}
-						bvalue = content
-					case rbxfile.ValueOptional:
-						propChunk.Properties.Set(i, encodeValue(value.Value()))
-						continue
-					default:
-						bvalue = encodeValue(value)
-					}
-				}
-
-				if bvalue == nil || bvalue.Type() != propChunk.Properties.Type() {
-					// Use default value for DataType.
-					bvalue = newValue(propChunk.Properties.Type())
-				}
-
-				propChunk.Properties.Set(i, bvalue)
-			}
-		}
-
-		propChunkList = append(propChunkList, propChunks...)
 	}
 
-	// Make parent chunk.
-	parentChunk := &chunkParent{
-		compressed: true,
-		Version:    0,
-		Children:   make([]int32, len(instList)),
-		Parents:    make([]int32, len(instList)),
-	}
-
-	if len(instList) > 0 {
-		i := 0
-		var recInst func(inst, parent *rbxfile.Instance)
-		recInst = func(inst, parent *rbxfile.Instance) {
-			for _, child := range inst.Children {
-				recInst(child, inst)
-			}
-
-			instRef := int32(refs[inst])
-			parentChunk.Children[i] = instRef
-			parentRef, ok := refs[parent]
-			if !ok {
-				parentRef = nilInstance
-			}
-			parentChunk.Parents[i] = int32(parentRef)
-			i++
-		}
-		for _, inst := range root.Instances {
-			recInst(inst, nil)
-		}
-	}
-
-	// Make end chunk.
-	endChunk := &chunkEnd{
-		compressed: false,
-		Content:    []byte("</roblox>"),
-	}
-
-	// Make FormatModel.
-	model.ClassCount = uint32(len(instChunkList))
-	model.InstanceCount = uint32(len(instList))
-
-	chunkLength := len(instChunkList) + len(propChunkList) + 1
-	if len(root.Metadata) > 0 {
-		chunkLength++
-	}
-	if len(sharedStrings) > 0 {
-		chunkLength++
-	}
-	model.Chunks = make([]chunk, 0, chunkLength)
-
-	if len(root.Metadata) > 0 {
-		// TODO: verify that chunk is omitted when zero values are encoded, and
-		// is not based on format (RBXM vs RBXL).
-		chunk := chunkMeta{
-			compressed: true,
-			Values:     make([][2]string, 0, len(root.Metadata)),
-		}
-		for key, value := range root.Metadata {
-			chunk.Values = append(chunk.Values, [2]string{key, value})
-		}
-		slices.SortFunc(chunk.Values, func(left, right [2]string) int {
-			return strings.Compare(left[0], right[0])
-		})
-		model.Chunks = append(model.Chunks, &chunk)
-	}
-
-	if len(sharedStrings) > 0 {
-		chunk := chunkSharedStrings{
-			compressed: true,
-			Version:    0,
-			Values:     make([]sharedString, len(sharedStrings)),
-		}
-		for _, entry := range sharedStrings {
-			chunk.Values[entry.index] = entry.value
-		}
-		model.Chunks = append(model.Chunks, &chunk)
-	}
-
-	for _, chunk := range instChunkList {
-		model.Chunks = append(model.Chunks, chunk)
-	}
-	for _, chunk := range propChunkList {
-		model.Chunks = append(model.Chunks, chunk)
-	}
-	model.Chunks = append(model.Chunks, parentChunk)
-	model.Chunks = append(model.Chunks, endChunk)
-
-	return model, warns.Return(), nil
+	return formatModelFromColumns(columns, root.Metadata), warns.Return(), nil
 }
 
 // encodeValue converts a rbxfile.Value to a Value. Returns nil if the value

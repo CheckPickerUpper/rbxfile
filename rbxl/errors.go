@@ -137,8 +137,37 @@ func (err DataError) Unwrap() error {
 	return err.Cause
 }
 
-// UnknownPropertyType is a property the encoder skipped because the first
-// value it read has a type the binary format has no type ID for.
+// PropertyRefusal is why a property cannot be written as one column: the
+// Encoder skips the property with this as the warning's cause, and a Builder
+// refuses the subtree that holds it.
+//
+//sumtype:decl
+type PropertyRefusal interface {
+	error
+	isPropertyRefusal()
+}
+
+func (UnknownPropertyType) isPropertyRefusal()     {}
+func (NonCFrameOptional) isPropertyRefusal()       {}
+func (UniqueIdOutsidePlace) isPropertyRefusal()    {}
+func (MismatchedPropertyTypes) isPropertyRefusal() {}
+
+// SkippedProperty is the warning cause of a property the Encoder left out of
+// the file, and Refusal is why.
+type SkippedProperty struct {
+	Refusal PropertyRefusal
+}
+
+func (err SkippedProperty) Error() string {
+	return err.Refusal.Error() + ", chunk skipped"
+}
+
+func (err SkippedProperty) Unwrap() error {
+	return err.Refusal
+}
+
+// UnknownPropertyType is a property that cannot be written because a value
+// has a type the binary format has no type ID for.
 type UnknownPropertyType struct {
 	Class    string
 	Property string
@@ -148,10 +177,10 @@ type UnknownPropertyType struct {
 }
 
 func (err UnknownPropertyType) Error() string {
-	return fmt.Sprintf("unknown type %d for property %s.%s in instance #%d, chunk skipped", byte(err.Type), err.Class, err.Property, err.Instance)
+	return fmt.Sprintf("unknown type %d for property %s.%s in instance #%d", byte(err.Type), err.Class, err.Property, err.Instance)
 }
 
-// NonCFrameOptional is a property the encoder skipped because one of its
+// NonCFrameOptional is a property that cannot be written because one of its
 // optional values holds a type other than CFrame. The format's optional type
 // is OptionalCoordinateFrame, whose readers refuse any other inner type.
 type NonCFrameOptional struct {
@@ -164,10 +193,10 @@ type NonCFrameOptional struct {
 }
 
 func (err NonCFrameOptional) Error() string {
-	return fmt.Sprintf("optional %s for property %s.%s in instance #%d holds a type other than CFrame, chunk skipped", err.Type, err.Class, err.Property, err.Instance)
+	return fmt.Sprintf("optional %s for property %s.%s in instance #%d holds a type other than CFrame", err.Type, err.Class, err.Property, err.Instance)
 }
 
-// UniqueIdOutsidePlace is a UniqueId property the encoder skipped because
+// UniqueIdOutsidePlace is a UniqueId property that cannot be written because
 // only place files carry the UniqueId type.
 type UniqueIdOutsidePlace struct {
 	Class    string
@@ -177,12 +206,12 @@ type UniqueIdOutsidePlace struct {
 }
 
 func (err UniqueIdOutsidePlace) Error() string {
-	return fmt.Sprintf("UniqueId property %s.%s in instance #%d is written only in place files, chunk skipped", err.Class, err.Property, err.Instance)
+	return fmt.Sprintf("UniqueId property %s.%s in instance #%d is written only in place files", err.Class, err.Property, err.Instance)
 }
 
-// MismatchedPropertyTypes is a property the encoder skipped because two
-// instances of its class hold values whose types the format writes
-// differently.
+// MismatchedPropertyTypes is a property that cannot be written as one column
+// because two instances of its class hold values whose types the format
+// writes differently.
 type MismatchedPropertyTypes struct {
 	Class    string
 	Property string
@@ -197,7 +226,7 @@ type MismatchedPropertyTypes struct {
 }
 
 func (err MismatchedPropertyTypes) Error() string {
-	return fmt.Sprintf("mismatched types %s and %s for property %s.%s in instances #%d and #%d, chunk skipped", err.Found, err.Expected, err.Class, err.Property, err.FoundInstance, err.ExpectedInstance)
+	return fmt.Sprintf("mismatched types %s and %s for property %s.%s in instances #%d and #%d", err.Found, err.Expected, err.Class, err.Property, err.FoundInstance, err.ExpectedInstance)
 }
 
 // ChunkError indicates an error that occurred within a chunk.
