@@ -523,7 +523,7 @@ func (c robloxCodec) Encode(root *rbxfile.Root) (model *formatModel, warn, err e
 			case columnTyped:
 				var missingCell value
 				if held.holders < len(referents) {
-					switch check := checkDefault(c.Defaults, c.Mode, className, property, admission.column).(type) {
+					switch check := checkDefault(c.Defaults, className, property, admission.column).(type) {
 					case defaultRefused:
 						return nil, warns.Return(), check.refusal
 					case defaultUsable:

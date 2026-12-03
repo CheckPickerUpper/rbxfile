@@ -50,13 +50,27 @@ type MissingDefault struct {
 	Property string
 }
 
-// UnwritableDefault is a default that cannot be written in its property's
-// column, for Refusal.
-type UnwritableDefault struct {
+// NilDefault is a UseDefault whose Value is nil.
+type NilDefault struct {
 	Class    string
 	Property string
-	Default  rbxfile.Value
-	Refusal  PropertyRefusal
+}
+
+// DefaultTypeMismatch is a default whose type is not the type of the
+// property's column.
+type DefaultTypeMismatch struct {
+	Class    string
+	Property string
+	Column   rbxfile.Type
+	Default  rbxfile.Type
+}
+
+// NonCFrameOptionalDefault is an optional default whose value type is Type,
+// where the format holds only optional CFrames.
+type NonCFrameOptionalDefault struct {
+	Class    string
+	Property string
+	Type     rbxfile.Type
 }
 
 // DefaultReferencesInstance is a default whose reference points at an
@@ -69,19 +83,25 @@ type DefaultReferencesInstance struct {
 }
 
 func (MissingDefault) isDefaultRefusal()            {}
-func (UnwritableDefault) isDefaultRefusal()         {}
+func (NilDefault) isDefaultRefusal()                {}
+func (DefaultTypeMismatch) isDefaultRefusal()       {}
+func (NonCFrameOptionalDefault) isDefaultRefusal()  {}
 func (DefaultReferencesInstance) isDefaultRefusal() {}
 
 func (err MissingDefault) Error() string {
 	return fmt.Sprintf("no default for property %s.%s, which an instance lacks", err.Class, err.Property)
 }
 
-func (err UnwritableDefault) Error() string {
-	return fmt.Sprintf("default for property %s.%s cannot be written: %s", err.Class, err.Property, err.Refusal)
+func (err NilDefault) Error() string {
+	return fmt.Sprintf("default for property %s.%s is nil", err.Class, err.Property)
 }
 
-func (err UnwritableDefault) Unwrap() error {
-	return err.Refusal
+func (err DefaultTypeMismatch) Error() string {
+	return fmt.Sprintf("default for property %s.%s is %s, where its column holds %s", err.Class, err.Property, err.Default, err.Column)
+}
+
+func (err NonCFrameOptionalDefault) Error() string {
+	return fmt.Sprintf("default for property %s.%s is an optional %s, where the format holds only optional CFrames", err.Class, err.Property, err.Type)
 }
 
 func (err DefaultReferencesInstance) Error() string {
@@ -110,7 +130,7 @@ func (defaultRefused) isDefaultCheck() {}
 
 // checkDefault asks supplier for the default of a class property whose
 // column is column, and checks that it can be written there.
-func checkDefault(supplier DefaultSupplier, mode Mode, class, property string, column columnType) defaultCheck {
+func checkDefault(supplier DefaultSupplier, class, property string, column columnType) defaultCheck {
 	switch supplier.(type) {
 	case nil:
 		return defaultRefused{refusal: MissingDefault{Class: class, Property: property}}
@@ -126,16 +146,19 @@ func checkDefault(supplier DefaultSupplier, mode Mode, class, property string, c
 	}
 	switch value.(type) {
 	case nil:
-		return defaultRefused{refusal: UnwritableDefault{Class: class, Property: property, Default: value, Refusal: UnknownPropertyType{Class: class, Property: property, Instance: nilInstance, Type: rbxfile.TypeInvalid}}}
+		return defaultRefused{refusal: NilDefault{Class: class, Property: property}}
 	}
-	switch admission := admitPropertyValue(columnTyped{column: column}, mode, class, property, nilInstance, value).(type) {
-	case columnRefused:
-		return defaultRefused{refusal: UnwritableDefault{Class: class, Property: property, Default: value, Refusal: admission.refusal}}
-	case columnTyped:
-	case columnUntyped:
-	case nil:
+	// The column's format already passed the format's own checks (a known
+	// type, UniqueId only in a place), so a default of the same format can
+	// be written in it.
+	if fromValueType(value.Type()) != column.format {
+		return defaultRefused{refusal: DefaultTypeMismatch{Class: class, Property: property, Column: column.firstType, Default: value.Type()}}
 	}
 	switch value := value.(type) {
+	case rbxfile.ValueOptional:
+		if fromValueType(value.ValueType()) != typeCFrame {
+			return defaultRefused{refusal: NonCFrameOptionalDefault{Class: class, Property: property, Type: value.ValueType()}}
+		}
 	case rbxfile.ValueReference:
 		if value.Instance != nil {
 			return defaultRefused{refusal: DefaultReferencesInstance{Class: class, Property: property, Target: value.Instance}}

@@ -199,7 +199,7 @@ func addSubtree(builder *Builder, rows instanceRows, firstReferent int32, scope 
 	})
 	defaults := map[classPropertyKey]rbxfile.Value{}
 	for _, key := range needed.order {
-		switch check := checkDefault(builder.encoder.Defaults, columns.mode, key.class, key.property, needed.columns[key]).(type) {
+		switch check := checkDefault(builder.encoder.Defaults, key.class, key.property, needed.columns[key]).(type) {
 		case defaultRefused:
 			return RefusedDefault{Refusal: check.refusal}
 		case defaultUsable:
