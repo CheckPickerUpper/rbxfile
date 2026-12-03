@@ -158,13 +158,17 @@ func addSubtree(builder *Builder, rows instanceRows, firstReferent int32, scope 
 	added := make([]addedColumn, 0, len(addedKeys))
 	addedByClass := map[string][]addedColumn{}
 	for _, key := range addedKeys {
-		typed, isTyped := admissions[key].(columnTyped)
-		if !isTyped {
-			continue
+		switch admission := admissions[key].(type) {
+		case columnTyped:
+			column := addedColumn{key: key, column: admission.column}
+			added = append(added, column)
+			addedByClass[key.class] = append(addedByClass[key.class], column)
+		// A refused admission returned RefusedProperty above, and every
+		// listed key was admitted at least one value, so neither occurs.
+		case columnRefused:
+		case columnUntyped:
+		case nil:
 		}
-		column := addedColumn{key: key, column: typed.column}
-		added = append(added, column)
-		addedByClass[key.class] = append(addedByClass[key.class], column)
 	}
 
 	// A default is needed for each instance already in the Builder when its
