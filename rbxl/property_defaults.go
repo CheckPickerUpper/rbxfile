@@ -154,11 +154,13 @@ func checkDefault(supplier DefaultSupplier, class, property string, column colum
 	if fromValueType(value.Type()) != column.format {
 		return defaultRefused{refusal: DefaultTypeMismatch{Class: class, Property: property, Column: column.firstType, Default: value.Type()}}
 	}
+	switch check := checkOptionalInner(value).(type) {
+	case optionalNotCFrame:
+		return defaultRefused{refusal: NonCFrameOptionalDefault{Class: class, Property: property, Type: check.inner}}
+	case optionalWritable:
+	case nil:
+	}
 	switch value := value.(type) {
-	case rbxfile.ValueOptional:
-		if fromValueType(value.ValueType()) != typeCFrame {
-			return defaultRefused{refusal: NonCFrameOptionalDefault{Class: class, Property: property, Type: value.ValueType()}}
-		}
 	case rbxfile.ValueReference:
 		if value.Instance != nil {
 			return defaultRefused{refusal: DefaultReferencesInstance{Class: class, Property: property, Target: value.Instance}}

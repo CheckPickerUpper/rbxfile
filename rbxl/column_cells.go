@@ -18,77 +18,120 @@ type columnType struct {
 }
 
 // columnAdmission is what the values of one property read so far say about
-// its column.
+// its column. A property no value has been read for has none.
 //
 //sumtype:decl
 type columnAdmission interface {
 	isColumnAdmission()
 }
 
-// columnUntyped is a property no value has been read for.
-type columnUntyped struct{}
-
 // columnTyped is a property whose values so far share one column type.
 type columnTyped struct {
 	column columnType
 }
 
-// columnRefused is a property that cannot be written as one column.
+// columnRefused is a property that cannot be written as one column, for the
+// first value that broke it. Its later values are not read.
 type columnRefused struct {
 	refusal PropertyRefusal
 }
 
-func (columnUntyped) isColumnAdmission() {}
 func (columnTyped) isColumnAdmission()   {}
 func (columnRefused) isColumnAdmission() {}
 
-// admitPropertyValue reads one more value of a property, held by the instance
-// with the given referent, into what is known of the property's column.
-func admitPropertyValue(admission columnAdmission, mode Mode, class, property string, instance int32, value rbxfile.Value) columnAdmission {
+// admitFirstValue reads the first value of a property, held by the instance
+// with the given referent, and gives the column it sets.
+func admitFirstValue(mode Mode, class, property string, instance int32, value rbxfile.Value) columnAdmission {
 	switch value.(type) {
 	case nil:
 		return columnRefused{refusal: NilPropertyValue{Class: class, Property: property, Instance: instance}}
 	}
 	format := fromValueType(value.Type())
-	switch current := admission.(type) {
-	case columnRefused:
-		return current
-	case columnTyped:
-		if format != current.column.format {
-			return columnRefused{refusal: MismatchedPropertyTypes{
-				Class:            class,
-				Property:         property,
-				ExpectedInstance: current.column.firstInstance,
-				Expected:         current.column.firstType,
-				FoundInstance:    instance,
-				Found:            value.Type(),
-			}}
-		}
-		// The admission is returned as it came in, so the common case of one
-		// more value of the same type allocates nothing.
-		return admitOptionalValue(admission, class, property, instance, value)
-	case columnUntyped:
-	case nil:
-	}
 	if format == typeInvalid {
 		return columnRefused{refusal: UnknownPropertyType{Class: class, Property: property, Instance: instance, Type: value.Type()}}
 	}
 	if format == typeUniqueId && mode != Place {
 		return columnRefused{refusal: UniqueIdOutsidePlace{Class: class, Property: property, Instance: instance}}
 	}
-	typed := columnTyped{column: columnType{format: format, firstInstance: instance, firstType: value.Type()}}
-	return admitOptionalValue(typed, class, property, instance, value)
+	switch check := checkOptionalInner(value).(type) {
+	case optionalNotCFrame:
+		return columnRefused{refusal: NonCFrameOptional{Class: class, Property: property, Instance: instance, Type: check.inner}}
+	case optionalWritable:
+	case nil:
+	}
+	return columnTyped{column: columnType{format: format, firstInstance: instance, firstType: value.Type()}}
 }
 
-// admitOptionalValue returns accepted, or a refusal when the value is an
-// optional holding a type other than CFrame: type 0x1E is
-// OptionalCoordinateFrame, whose inner array is always CFrame, and readers
-// refuse any other inner type ID.
-func admitOptionalValue(accepted columnAdmission, class, property string, instance int32, value rbxfile.Value) columnAdmission {
-	if optional, isOptional := value.(rbxfile.ValueOptional); isOptional && fromValueType(optional.ValueType()) != typeCFrame {
-		return columnRefused{refusal: NonCFrameOptional{Class: class, Property: property, Instance: instance, Type: optional.ValueType()}}
+// valueCheck is whether one more value fits a property's typed column.
+//
+//sumtype:decl
+type valueCheck interface {
+	isValueCheck()
+}
+
+// valueFits is a value the column can hold. It carries nothing, so the
+// common case of one more value of the column's type allocates nothing.
+type valueFits struct{}
+
+// valueRefused is a value the column cannot hold, for refusal.
+type valueRefused struct {
+	refusal PropertyRefusal
+}
+
+func (valueFits) isValueCheck()    {}
+func (valueRefused) isValueCheck() {}
+
+// admitNextValue reads one more value of a property whose column is typed.
+func admitNextValue(column columnType, class, property string, instance int32, value rbxfile.Value) valueCheck {
+	switch value.(type) {
+	case nil:
+		return valueRefused{refusal: NilPropertyValue{Class: class, Property: property, Instance: instance}}
 	}
-	return accepted
+	if fromValueType(value.Type()) != column.format {
+		return valueRefused{refusal: MismatchedPropertyTypes{
+			Class:            class,
+			Property:         property,
+			ExpectedInstance: column.firstInstance,
+			Expected:         column.firstType,
+			FoundInstance:    instance,
+			Found:            value.Type(),
+		}}
+	}
+	switch check := checkOptionalInner(value).(type) {
+	case optionalNotCFrame:
+		return valueRefused{refusal: NonCFrameOptional{Class: class, Property: property, Instance: instance, Type: check.inner}}
+	case optionalWritable:
+	case nil:
+	}
+	return valueFits{}
+}
+
+// optionalCheck is whether the format can hold a value as an optional.
+//
+//sumtype:decl
+type optionalCheck interface {
+	isOptionalCheck()
+}
+
+// optionalWritable is a value that is not an optional, or an optional CFrame.
+type optionalWritable struct{}
+
+// optionalNotCFrame is an optional whose inner type is not CFrame.
+type optionalNotCFrame struct {
+	inner rbxfile.Type
+}
+
+func (optionalWritable) isOptionalCheck()  {}
+func (optionalNotCFrame) isOptionalCheck() {}
+
+// checkOptionalInner decides whether value is an optional holding a type
+// other than CFrame: type 0x1E is OptionalCoordinateFrame, whose inner array
+// is always CFrame, and readers refuse any other inner type ID.
+func checkOptionalInner(value rbxfile.Value) optionalCheck {
+	if optional, isOptional := value.(rbxfile.ValueOptional); isOptional && fromValueType(optional.ValueType()) != typeCFrame {
+		return optionalNotCFrame{inner: optional.ValueType()}
+	}
+	return optionalWritable{}
 }
 
 // instanceReferents maps each instance in the tree being written to its

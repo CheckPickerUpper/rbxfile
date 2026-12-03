@@ -500,15 +500,21 @@ func (c robloxCodec) Encode(root *rbxfile.Root) (model *formatModel, warn, err e
 			for property, value := range rows.instances[referent].Properties {
 				held, isSeen := properties[property]
 				if !isSeen {
-					held = &classProperty{admission: columnUntyped{}}
-					properties[property] = held
+					properties[property] = &classProperty{admission: admitFirstValue(c.Mode, className, property, referent, value), holders: 1}
+					continue
 				}
 				held.holders++
-				admitted := admitPropertyValue(held.admission, c.Mode, className, property, referent, value)
-				// An admission changes only from unseen to typed and from
-				// typed to refused, so only those are written back.
-				if _, isRefused := admitted.(columnRefused); !isSeen || isRefused {
-					held.admission = admitted
+				switch admission := held.admission.(type) {
+				case columnTyped:
+					switch check := admitNextValue(admission.column, className, property, referent, value).(type) {
+					case valueRefused:
+						held.admission = columnRefused{refusal: check.refusal}
+					case valueFits:
+					case nil:
+					}
+				// The first refusal is the one reported.
+				case columnRefused:
+				case nil:
 				}
 			}
 		}
@@ -540,7 +546,6 @@ func (c robloxCodec) Encode(root *rbxfile.Root) (model *formatModel, warn, err e
 				}, len(referents))
 			case columnRefused:
 				warns = append(warns, ChunkError{Index: classIndex, Sig: sigINST, Cause: SkippedProperty{Refusal: admission.refusal}})
-			case columnUntyped:
 			case nil:
 			}
 		}

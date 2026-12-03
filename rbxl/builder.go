@@ -134,41 +134,46 @@ type addedColumn struct {
 // passed, so a refused subtree leaves the Builder as it was.
 func addSubtree(builder *Builder, rows instanceRows, firstReferent int32, scope *referenceScope) AddOutcome {
 	columns := builder.columns
-	admissions := map[classPropertyKey]columnAdmission{}
+	// columnsSeen holds the column of each class property the subtree holds:
+	// the Builder's, or the one the subtree's first value sets.
+	columnsSeen := map[classPropertyKey]columnType{}
 	var addedKeys []classPropertyKey
 	for i, instance := range rows.instances {
 		referent := firstReferent + int32(i)
 		for property, value := range instance.Properties {
 			key := classPropertyKey{class: instance.ClassName, property: property}
-			admission, isSeen := admissions[key]
+			column, isSeen := columnsSeen[key]
 			if !isSeen {
-				admission = admissionOfColumn(columns, key)
-				if _, isUntyped := admission.(columnUntyped); isUntyped {
-					addedKeys = append(addedKeys, key)
+				held, hasColumn := heldClass(columns, key.class).properties[key.property]
+				if !hasColumn {
+					switch admission := admitFirstValue(columns.mode, key.class, key.property, referent, value).(type) {
+					case columnRefused:
+						return RefusedProperty{Refusal: admission.refusal}
+					case columnTyped:
+						columnsSeen[key] = admission.column
+						addedKeys = append(addedKeys, key)
+					case nil:
+					}
+					continue
 				}
+				column = held.columnType
+				columnsSeen[key] = column
 			}
-			admission = admitPropertyValue(admission, columns.mode, key.class, key.property, referent, value)
-			if refused, isRefused := admission.(columnRefused); isRefused {
-				return RefusedProperty{Refusal: refused.refusal}
+			switch check := admitNextValue(column, key.class, key.property, referent, value).(type) {
+			case valueRefused:
+				return RefusedProperty{Refusal: check.refusal}
+			case valueFits:
+			case nil:
 			}
-			admissions[key] = admission
 		}
 	}
 
 	added := make([]addedColumn, 0, len(addedKeys))
 	addedByClass := map[string][]addedColumn{}
 	for _, key := range addedKeys {
-		switch admission := admissions[key].(type) {
-		case columnTyped:
-			column := addedColumn{key: key, column: admission.column}
-			added = append(added, column)
-			addedByClass[key.class] = append(addedByClass[key.class], column)
-		// A refused admission returned RefusedProperty above, and every
-		// listed key was admitted at least one value, so neither occurs.
-		case columnRefused:
-		case columnUntyped:
-		case nil:
-		}
+		column := addedColumn{key: key, column: columnsSeen[key]}
+		added = append(added, column)
+		addedByClass[key.class] = append(addedByClass[key.class], column)
 	}
 
 	// A default is needed for each instance already in the Builder when its
@@ -267,16 +272,6 @@ func heldClass(columns *columnModel, className string) classColumns {
 		return classColumns{}
 	}
 	return *class
-}
-
-// admissionOfColumn is what the Builder's column for key says of the
-// property's type: typed when the column exists, untyped otherwise.
-func admissionOfColumn(columns *columnModel, key classPropertyKey) columnAdmission {
-	column, hasColumn := heldClass(columns, key.class).properties[key.property]
-	if !hasColumn {
-		return columnUntyped{}
-	}
-	return columnTyped{column: column.columnType}
 }
 
 // EncodeOutcome is what writing a Builder's file ended as.
