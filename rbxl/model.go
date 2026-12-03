@@ -9,8 +9,8 @@ import (
 	"unicode"
 
 	"github.com/anaminus/parse"
-	"github.com/bkaradzic/go-lz4"
 	"github.com/klauspost/compress/zstd"
+	"github.com/pierrec/lz4/v4"
 )
 
 ////////////////////////////////////////////////////////////////
@@ -41,6 +41,12 @@ func zstdDecoder() (*zstd.Decoder, error) {
 	})
 	return zstdDecoderValue, zstdDecoderErr
 }
+
+// lz4Compressors holds idle lz4 block compressors between chunk writes. Each
+// compressor carries a 128 KiB hash table, and writing many small files
+// compresses one chunk after another, so a table made per chunk dominates the
+// bytes allocated.
+var lz4Compressors sync.Pool
 
 ////////////////////////////////////////////////////////////////
 
@@ -228,18 +234,15 @@ func (c *rawChunk) Decode(fr *parse.BinaryReader) bool {
 
 			c.payload = decompressedData
 		} else {
-			// Prepare compressed data for reading by lz4, which requires the
-			// uncompressed length before the compressed data.
-			lz4Data := make([]byte, compressedLength+4)
-			binary.LittleEndian.PutUint32(lz4Data, decompressedLength)
-			copy(lz4Data[4:], compressedData)
-
+			decompressedSize, err := lz4.UncompressBlock(compressedData, c.payload)
+			if err != nil {
+				fr.Add(0, fmt.Errorf("lz4: %w", err))
+				return true
+			}
 			// ROBLOX ERROR: "Malformed data ([true decompressed length] != [given
-			// decompressed length])". lz4 already does some kind of size
-			// validation, though the error message isn't the same.
-
-			if _, err := lz4.Decode(c.payload, lz4Data); err != nil {
-				fr.Add(0, fmt.Errorf("lz4: %s", err.Error()))
+			// decompressed length])".
+			if uint64(decompressedSize) != uint64(decompressedLength) {
+				fr.Add(0, fmt.Errorf("lz4: decompressed length %d does not match given length %d", decompressedSize, decompressedLength))
 				return true
 			}
 		}
@@ -255,22 +258,21 @@ func (c *rawChunk) WriteTo(fw *parse.BinaryWriter) bool {
 	}
 
 	if c.compressed {
-		// Chunks are always written with lz4, which every version of Roblox
-		// that reads this format accepts.
-		var compressedData []byte
-		compressedData, err := lz4.Encode(compressedData, c.payload)
+		// Chunks are always written as a bare lz4 block, which every version
+		// of Roblox that reads this format accepts. A destination of
+		// CompressBlockBound bytes always holds the block, even when the
+		// payload does not compress.
+		compressor, isPooled := lz4Compressors.Get().(*lz4.Compressor)
+		if !isPooled {
+			compressor = &lz4.Compressor{}
+		}
+		compressedData := make([]byte, lz4.CompressBlockBound(len(c.payload)))
+		compressedSize, err := compressor.CompressBlock(c.payload, compressedData)
+		lz4Compressors.Put(compressor)
 		if fw.Add(0, err) {
 			return true
 		}
-
-		// lz4 sanity check
-		if binary.LittleEndian.Uint32(compressedData[:4]) != uint32(len(c.payload)) {
-			panic("lz4 uncompressed length does not match payload length")
-		}
-
-		// Compressed length; lz4 prepends the length of the uncompressed
-		// payload, so it must be excluded.
-		compressedData = compressedData[4:]
+		compressedData = compressedData[:compressedSize]
 
 		if fw.Number(uint32(len(compressedData))) {
 			return true
