@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/robloxapi/rbxfile"
 )
 
 var (
@@ -133,6 +135,69 @@ func (err DataError) Error() string {
 
 func (err DataError) Unwrap() error {
 	return err.Cause
+}
+
+// UnknownPropertyType is a property the encoder skipped because the first
+// value it read has a type the binary format has no type ID for.
+type UnknownPropertyType struct {
+	Class    string
+	Property string
+	// Instance is the referent of the instance holding the value.
+	Instance int32
+	Type     rbxfile.Type
+}
+
+func (err UnknownPropertyType) Error() string {
+	return fmt.Sprintf("unknown type %d for property %s.%s in instance #%d, chunk skipped", byte(err.Type), err.Class, err.Property, err.Instance)
+}
+
+// NonCFrameOptional is a property the encoder skipped because one of its
+// optional values holds a type other than CFrame. The format's optional type
+// is OptionalCoordinateFrame, whose readers refuse any other inner type.
+type NonCFrameOptional struct {
+	Class    string
+	Property string
+	// Instance is the referent of the instance holding the value.
+	Instance int32
+	// Type is the type the optional holds.
+	Type rbxfile.Type
+}
+
+func (err NonCFrameOptional) Error() string {
+	return fmt.Sprintf("optional %s for property %s.%s in instance #%d holds a type other than CFrame, chunk skipped", err.Type, err.Class, err.Property, err.Instance)
+}
+
+// UniqueIdOutsidePlace is a UniqueId property the encoder skipped because
+// only place files carry the UniqueId type.
+type UniqueIdOutsidePlace struct {
+	Class    string
+	Property string
+	// Instance is the referent of the instance holding the value.
+	Instance int32
+}
+
+func (err UniqueIdOutsidePlace) Error() string {
+	return fmt.Sprintf("UniqueId property %s.%s in instance #%d is written only in place files, chunk skipped", err.Class, err.Property, err.Instance)
+}
+
+// MismatchedPropertyTypes is a property the encoder skipped because two
+// instances of its class hold values whose types the format writes
+// differently.
+type MismatchedPropertyTypes struct {
+	Class    string
+	Property string
+	// ExpectedInstance is the referent of the instance whose value set the
+	// type, and Expected is that type.
+	ExpectedInstance int32
+	Expected         rbxfile.Type
+	// FoundInstance is the referent of the instance whose value disagrees,
+	// and Found is its type.
+	FoundInstance int32
+	Found         rbxfile.Type
+}
+
+func (err MismatchedPropertyTypes) Error() string {
+	return fmt.Sprintf("mismatched types %s and %s for property %s.%s in instances #%d and #%d, chunk skipped", err.Found, err.Expected, err.Class, err.Property, err.FoundInstance, err.ExpectedInstance)
 }
 
 // ChunkError indicates an error that occurred within a chunk.

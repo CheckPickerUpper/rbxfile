@@ -24,7 +24,11 @@ func chunkError(i int, c chunk, err error) error {
 }
 
 func chunkWarn(errs errors.Errors, i int, c chunk, format string, v ...interface{}) errors.Errors {
-	return append(errs, ChunkError{Index: i, Sig: c.Signature(), Cause: fmt.Errorf(format, v...)})
+	return chunkWarnCause(errs, i, c, fmt.Errorf(format, v...))
+}
+
+func chunkWarnCause(errs errors.Errors, i int, c chunk, cause error) errors.Errors {
+	return append(errs, ChunkError{Index: i, Sig: c.Signature(), Cause: cause})
 }
 
 type errBounds struct {
@@ -564,9 +568,9 @@ func (c robloxCodec) Encode(root *rbxfile.Root) (model *formatModel, warn, err e
 		// Check to see if all existing properties types match.
 	checkPropType:
 		for name, propChunk := range propChunkMap {
-			var instRef int32 = nilInstance
+			expectedInstance := int32(nilInstance)
+			var expectedType rbxfile.Type
 			propType := typeInvalid
-			optionType := typeInvalid
 			for _, ref := range instChunk.InstanceIDs {
 				inst := instList[ref]
 				prop, ok := inst.Properties[name]
@@ -578,56 +582,44 @@ func (c robloxCodec) Encode(root *rbxfile.Root) (model *formatModel, warn, err e
 					propType = fromValueType(prop.Type())
 					if propType == typeInvalid {
 						delete(propChunkMap, name)
-						warns = chunkWarn(warns, i, instChunk, "unknown type %d for property %s.%s in instance #%d, chunk skipped", byte(prop.Type()), inst.ClassName, name, ref)
+						warns = chunkWarnCause(warns, i, instChunk, UnknownPropertyType{Class: inst.ClassName, Property: name, Instance: ref, Type: prop.Type()})
 						continue checkPropType
 					}
 					if c.Mode != Place && propType == typeUniqueId {
 						// UniqueId type only present in place format.
 						delete(propChunkMap, name)
-						warns = chunkWarn(warns, i, instChunk, "UniqueId property %s.%s in instance #%d is written only in place files, chunk skipped", inst.ClassName, name, ref)
+						warns = chunkWarnCause(warns, i, instChunk, UniqueIdOutsidePlace{Class: inst.ClassName, Property: name, Instance: ref})
 						continue checkPropType
 					}
-					if opt, ok := prop.(rbxfile.ValueOptional); ok {
-						optionType = fromValueType(opt.ValueType())
-						if optionType == typeInvalid {
-							delete(propChunkMap, name)
-							warns = chunkWarn(warns, i, instChunk, "unknown type %d for optional in property %s.%s in instance #%d, chunk skipped", byte(opt.ValueType()), inst.ClassName, name, ref)
-							continue checkPropType
-						}
-						// Type 0x1E is OptionalCoordinateFrame: its inner
-						// array is always CFrame, and readers refuse any
-						// other inner type ID.
-						if optionType != typeCFrame {
-							delete(propChunkMap, name)
-							warns = chunkWarn(warns, i, instChunk, "optional %s for property %s.%s in instance #%d holds a type other than CFrame, chunk skipped", optionType, inst.ClassName, name, ref)
-							continue checkPropType
-						}
-					}
-					instRef = ref
-					continue
-				}
-				if t := fromValueType(prop.Type()); t != propType {
+					expectedInstance = ref
+					expectedType = prop.Type()
+				} else if t := fromValueType(prop.Type()); t != propType {
 					// If at least one property type does not match with the
 					// rest, then stop.
 					delete(propChunkMap, name)
-					warns = chunkWarn(warns, i, instChunk, "mismatched types %s and %s for property %s.%s, chunk skipped", t, propType, instList[instRef].ClassName, name)
+					warns = chunkWarnCause(warns, i, instChunk, MismatchedPropertyTypes{
+						Class:            inst.ClassName,
+						Property:         name,
+						ExpectedInstance: expectedInstance,
+						Expected:         expectedType,
+						FoundInstance:    ref,
+						Found:            prop.Type(),
+					})
 					continue checkPropType
 				}
-				if propType == typeOptional {
-					if opt, ok := prop.(rbxfile.ValueOptional); ok {
-						if t := fromValueType(opt.ValueType()); t != optionType {
-							delete(propChunkMap, name)
-							warns = chunkWarn(warns, i, instChunk, "mismatched optional types %s and %s for property %s.%s, chunk skipped", t, optionType, instList[instRef].ClassName, name)
-							continue checkPropType
-						}
-					}
+				// Type 0x1E is OptionalCoordinateFrame: its inner array is
+				// always CFrame, and readers refuse any other inner type ID.
+				if opt, ok := prop.(rbxfile.ValueOptional); ok && fromValueType(opt.ValueType()) != typeCFrame {
+					delete(propChunkMap, name)
+					warns = chunkWarnCause(warns, i, instChunk, NonCFrameOptional{Class: inst.ClassName, Property: name, Instance: ref, Type: opt.ValueType()})
+					continue checkPropType
 				}
 			}
 			// Because propChunkMap was populated from InstanceIDs, propType
 			// should always be a valid value by this point.
 			if propType == typeOptional {
 				propChunk.Properties = &arrayOptional{
-					Values:  newArray(optionType, len(instChunk.InstanceIDs)),
+					Values:  newArray(typeCFrame, len(instChunk.InstanceIDs)),
 					Present: make(arrayBool, len(instChunk.InstanceIDs)),
 				}
 			} else {
