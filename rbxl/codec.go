@@ -2,7 +2,8 @@ package rbxl
 
 import (
 	"fmt"
-	"sort"
+	"slices"
+	"strings"
 
 	"github.com/robloxapi/rbxfile"
 	"github.com/robloxapi/rbxfile/errors"
@@ -531,16 +532,13 @@ func (c robloxCodec) Encode(root *rbxfile.Root) (model *formatModel, warn, err e
 	}
 
 	// Sort chunks by ClassName.
-	instChunkList := make(sortInstChunks, len(instChunkMap))
-	if len(instChunkMap) > 0 {
-		classID := 0
-		for _, chunk := range instChunkMap {
-			instChunkList[classID] = chunk
-			classID++
-		}
-
-		sort.Sort(instChunkList)
+	instChunkList := make([]*chunkInstance, 0, len(instChunkMap))
+	for _, chunk := range instChunkMap {
+		instChunkList = append(instChunkList, chunk)
 	}
+	slices.SortFunc(instChunkList, func(left, right *chunkInstance) int {
+		return strings.Compare(left.ClassName, right.ClassName)
+	})
 
 	// Make property chunks.
 	propChunkList := []*chunkProperty{}
@@ -629,16 +627,13 @@ func (c robloxCodec) Encode(root *rbxfile.Root) (model *formatModel, warn, err e
 		}
 
 		// Sort the chunks by PropertyName.
-		propChunks := make(sortPropChunks, len(propChunkMap))
-		if len(propChunkMap) > 0 {
-			i := 0
-			for _, chunk := range propChunkMap {
-				propChunks[i] = chunk
-				i++
-			}
-
-			sort.Sort(propChunks)
+		propChunks := make([]*chunkProperty, 0, len(propChunkMap))
+		for _, chunk := range propChunkMap {
+			propChunks = append(propChunks, chunk)
 		}
+		slices.SortFunc(propChunks, func(left, right *chunkProperty) int {
+			return strings.Compare(left.PropertyName, right.PropertyName)
+		})
 
 		// Set the values for each property chunk.
 		for _, propChunk := range propChunks {
@@ -765,7 +760,9 @@ func (c robloxCodec) Encode(root *rbxfile.Root) (model *formatModel, warn, err e
 		for key, value := range root.Metadata {
 			chunk.Values = append(chunk.Values, [2]string{key, value})
 		}
-		sort.Sort(sortMetaData(chunk.Values))
+		slices.SortFunc(chunk.Values, func(left, right [2]string) int {
+			return strings.Compare(left[0], right[0])
+		})
 		model.Chunks = append(model.Chunks, &chunk)
 	}
 
@@ -791,42 +788,6 @@ func (c robloxCodec) Encode(root *rbxfile.Root) (model *formatModel, warn, err e
 	model.Chunks = append(model.Chunks, endChunk)
 
 	return model, warns.Return(), nil
-}
-
-type sortInstChunks []*chunkInstance
-
-func (c sortInstChunks) Len() int {
-	return len(c)
-}
-func (c sortInstChunks) Less(i, j int) bool {
-	return c[i].ClassName < c[j].ClassName
-}
-func (c sortInstChunks) Swap(i, j int) {
-	c[i], c[j] = c[j], c[i]
-}
-
-type sortPropChunks []*chunkProperty
-
-func (c sortPropChunks) Len() int {
-	return len(c)
-}
-func (c sortPropChunks) Less(i, j int) bool {
-	return c[i].PropertyName < c[j].PropertyName
-}
-func (c sortPropChunks) Swap(i, j int) {
-	c[i], c[j] = c[j], c[i]
-}
-
-type sortMetaData [][2]string
-
-func (c sortMetaData) Len() int {
-	return len(c)
-}
-func (c sortMetaData) Less(i, j int) bool {
-	return c[i][0] < c[j][0]
-}
-func (c sortMetaData) Swap(i, j int) {
-	c[i], c[j] = c[j], c[i]
 }
 
 // encodeValue converts a rbxfile.Value to a Value. Returns nil if the value
