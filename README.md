@@ -20,6 +20,13 @@ Roblox's native file formats. The two sub-packages [rbxl][rbxl] and
 [rbxlx][rbxlx] provide formats for Roblox's binary and XML formats. Root
 structures can also be encoded and decoded with the [json][json] package.
 
+A large binary file need not be built whole. rbxl's `Decoder.DecodeTree`
+reads the file to its decoded chunks and parent links alone; each
+`TreeInstance` gives its class, children and single properties, and
+`Materialize` builds one instance and everything under it, listing each
+reference that points out of that subtree. `rbxl.ChunkBytes` reads a file's
+decompressed size from its chunk headers, before anything is decoded.
+
 Besides decoding from a format, root structures can also be created manually.
 The best way to do this is through the [declare][declare] sub-package, which
 provides an easy way to generate root structures.
